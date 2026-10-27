@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tasohower/rei/agents"
 	"github.com/tasohower/rei/core"
@@ -85,6 +86,11 @@ func (t *ExploreTool) Description() string {
 }
 
 func (t *ExploreTool) CanParallel() bool { return false }
+
+// ToolTimeout 让嵌套子运行脱离工具调用的默认超时：
+// 子循环的时长由它自己的轮次上限、预算与父运行 ctx 决定；
+// 父运行被取消（Abort / 会话关闭）时取消依旧立刻传导，不会留下孤儿运行。
+func (t *ExploreTool) ToolTimeout() time.Duration { return -1 }
 
 func (t *ExploreTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"task":{"type":"string","description":"Self-contained instruction for the sub-agent; include all context it needs."}},"required":["task"]}`)

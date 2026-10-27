@@ -57,6 +57,16 @@ type Tool interface {
 	Call(ctx context.Context, call core.ToolCall) Result
 }
 
+// ToolTimeout 是工具侧对「单次调用超时」的覆盖：不实现时一律取引擎默认值。
+//
+// 返回正数表示该工具自己的超时；返回负数表示引擎不施加超时，何时结束只由
+// 运行 ctx（中断、会话关闭、任务超时）与工具自身的预算决定。嵌套子 agent
+// 属于后者：一次子运行的时长由子循环的轮次/预算控制，不该被工具调用的
+// 默认 5 分钟截断。
+type ToolTimeout interface {
+	ToolTimeout() time.Duration
+}
+
 // Spec 是给模型看的工具描述。
 type Spec struct {
 	Name        string          `json:"name"`
@@ -281,8 +291,21 @@ func (e *Engine) callSafely(ctx context.Context, call core.ToolCall) (out ExecRe
 	}
 
 	timeout := e.timeout
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	if tt, ok := t.(ToolTimeout); ok {
+		switch d := tt.ToolTimeout(); {
+		case d > 0:
+			timeout = d
+		case d < 0:
+			timeout = 0 // 不施加引擎超时，交给运行 ctx 与工具自身预算
+		}
+	}
+
+	callCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 
 	done := make(chan Result, 1)
 	go func() {
@@ -298,6 +321,10 @@ func (e *Engine) callSafely(ctx context.Context, call core.ToolCall) (out ExecRe
 	case res := <-done:
 		return ExecResult{Call: call, Result: res}
 	case <-callCtx.Done():
+		if timeout <= 0 {
+			// 没有引擎超时，结束原因只可能是运行 ctx 被取消或超时。
+			return ExecResult{Call: call, Result: ErrorResult("tool %q canceled: %v", call.Name, ctx.Err())}
+		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return ExecResult{Call: call, Result: ErrorResult("tool %q canceled", call.Name)}
 		}

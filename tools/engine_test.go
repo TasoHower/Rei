@@ -132,6 +132,70 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
+// timeoutTool 在 fakeTool 之上声明自己的单次调用超时。
+type timeoutTool struct {
+	fakeTool
+	timeout time.Duration
+}
+
+func (t *timeoutTool) ToolTimeout() time.Duration { return t.timeout }
+
+func TestToolTimeoutOverridesEngineDefault(t *testing.T) {
+	e := NewEngine(WithToolTimeout(10 * time.Millisecond))
+	mustRegister(t, e, &timeoutTool{
+		fakeTool: fakeTool{name: "slow", parallel: true, call: func(context.Context, core.ToolCall) Result {
+			time.Sleep(50 * time.Millisecond)
+			return Result{Content: "ok"}
+		}},
+		timeout: 500 * time.Millisecond,
+	})
+
+	res := e.Execute(context.Background(), []core.ToolCall{{Name: "slow"}})[0]
+	if res.Result.IsError {
+		t.Fatalf("工具声明的超时应覆盖引擎默认值：%+v", res.Result)
+	}
+}
+
+func TestToolWithoutEngineTimeout(t *testing.T) {
+	e := NewEngine(WithToolTimeout(10 * time.Millisecond))
+	mustRegister(t, e, &timeoutTool{
+		fakeTool: fakeTool{name: "nested", parallel: true, call: func(context.Context, core.ToolCall) Result {
+			time.Sleep(50 * time.Millisecond)
+			return Result{Content: "子运行结束"}
+		}},
+		timeout: -1,
+	})
+
+	res := e.Execute(context.Background(), []core.ToolCall{{Name: "nested"}})[0]
+	if res.Result.IsError {
+		t.Fatalf("声明不超时的工具不该被引擎截断：%+v", res.Result)
+	}
+}
+
+func TestToolWithoutEngineTimeoutStillHonorsCancel(t *testing.T) {
+	e := NewEngine(WithToolTimeout(10 * time.Millisecond))
+	mustRegister(t, e, &timeoutTool{
+		fakeTool: fakeTool{name: "nested", parallel: true, call: func(ctx context.Context, _ core.ToolCall) Result {
+			<-ctx.Done()
+			return Result{}
+		}},
+		timeout: -1,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	res := e.Execute(ctx, []core.ToolCall{{Name: "nested"}})[0]
+	if !res.Result.IsError || !strings.Contains(res.Result.Content, "canceled") {
+		t.Fatalf("父运行取消仍应终止工具：%+v", res.Result)
+	}
+	if strings.Contains(res.Result.Content, "timed out") {
+		t.Fatalf("取消不该被误报成超时：%+v", res.Result)
+	}
+}
+
 func TestTruncationKeepsHeadAndTail(t *testing.T) {
 	e := NewEngine(WithMaxOutputBytes(30))
 	mustRegister(t, e, &fakeTool{name: "big", parallel: true, call: func(context.Context, core.ToolCall) Result {

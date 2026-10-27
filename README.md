@@ -98,7 +98,7 @@ Session        长时容器 —— 跨 Run 的状态都在这里
 | 联网与脚本 | `http_get`（SSRF 防护）、`run_python`（系统 python3） | `tools/builtin/net.go`、`tools/builtin/python.go` |
 | 路径containment | 工具路径限制在工区内，越界直接拒绝 | `tools/builtin/builtin.go` |
 | 命令护栏 | 破坏性命令静态拒绝 + 环境变量白名单 | `tools/builtin/bash.go` |
-| 同步子 agent | `explore` 工具：嵌套子运行，事件带 `parent_run_id` / `depth`，深度上限 2 | `subagent/subagent.go` |
+| 同步子 agent | `explore` 工具：嵌套子运行，事件带 `parent_run_id` / `depth`，深度上限 2，不受工具调用超时约束 | `subagent/subagent.go` |
 | 后台任务 | `agent_spawn / agent_send / agent_interrupt / task_output`，journal 落盘，结果回填主会话 | `subagent/registry.go`、`session/session.go` |
 | MCP 客户端 | stdio / http / sse 三种传输，惰性连接 + 失败冷却，工具名 `mcp__<server>__<tool>` | `mcp/` |
 | Anthropic Messages | 流式 SSE、thinking signature、tool_use 拼装、cache usage 映射 | `provider/anthropic/` |
@@ -207,6 +207,10 @@ sess, _ := session.New("demo", loop, session.WithTasks(reg))
 
 事件树不需要额外索引：`task_started` / 子运行 `agent_start` 都带 `parent_run_id` 与
 `depth`，投影端按这两个字段直接还原。
+
+`explore` 实现 `tools.ToolTimeout` 并返回 `-1`，因此嵌套子运行不受工具调用的默认超时
+（`DefaultToolTimeout`，5 分钟）约束：它的时长由子循环的轮次上限、预算与父运行 ctx 决定；
+父运行被 `Abort` / 会话关闭时取消依旧立刻传导。
 
 ### MCP
 

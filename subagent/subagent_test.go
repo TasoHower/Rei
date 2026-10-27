@@ -142,6 +142,65 @@ func TestExploreRequiresTask(t *testing.T) {
 	}
 }
 
+// delayProvider 在 Stream 阶段故意慢一点，用来验证子运行时长不受工具超时约束。
+type delayProvider struct {
+	delay time.Duration
+	text  string
+}
+
+func (p *delayProvider) Stream(ctx context.Context, _ provider.Request) (provider.Stream, error) {
+	select {
+	case <-time.After(p.delay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &finishStream{ctx: ctx, text: p.text, usage: core.Usage{Input: 1, Output: 1}}, nil
+}
+
+func TestExploreIgnoresEngineToolTimeout(t *testing.T) {
+	explore, err := NewExploreTool(newLoop(t, &delayProvider{delay: 60 * time.Millisecond, text: "慢调研结论"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := tools.NewEngine(tools.WithToolTimeout(10 * time.Millisecond))
+	if err := eng.Register(explore); err != nil {
+		t.Fatal(err)
+	}
+
+	res := eng.Execute(context.Background(), []core.ToolCall{
+		{ID: "c1", Name: "explore", Arguments: `{"task":"查一下"}`},
+	})[0]
+	if res.Result.IsError {
+		t.Fatalf("子运行不该被工具调用的默认超时截断：%+v", res.Result)
+	}
+	if !strings.Contains(res.Result.Content, "慢调研结论") {
+		t.Fatalf("子运行结论未返回：%q", res.Result.Content)
+	}
+}
+
+func TestExploreStillStopsWhenParentCanceled(t *testing.T) {
+	explore, err := NewExploreTool(newLoop(t, &delayProvider{delay: 10 * time.Second, text: "不会到这"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := tools.NewEngine(tools.WithToolTimeout(10 * time.Millisecond))
+	if err := eng.Register(explore); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+	}()
+	res := eng.Execute(ctx, []core.ToolCall{
+		{ID: "c1", Name: "explore", Arguments: `{"task":"长调研"}`},
+	})[0]
+	if !res.Result.IsError {
+		t.Fatalf("父运行取消后子运行必须终止：%+v", res.Result)
+	}
+}
+
 func TestReadOnlyEngineKeepsWhitelist(t *testing.T) {
 	src := tools.NewEngine()
 	for _, name := range []string{"read_file", "grep", "glob", "write_file", "bash"} {
