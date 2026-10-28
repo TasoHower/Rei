@@ -109,6 +109,26 @@ Session        长时容器 —— 跨 Run 的状态都在这里
 
 ## 快速开始
 
+### 最快路径：20 行
+
+门面包 `rei.New` 把「模型 + 工区 + 会话」的默认装配收成一处，覆盖大多数 CLI / 服务端场景：
+
+```go
+r, err := rei.New(
+    rei.WithOpenAI("https://api.deepseek.com/v1", os.Getenv("REI_API_KEY"), "deepseek-chat"),
+    rei.WithWorkspace("."), // 注册 read_file / grep / bash 等内置工具
+)
+if err != nil {
+    log.Fatal(err)
+}
+defer r.Close(context.Background())
+
+_ = r.Ask(ctx, "统计本仓库有多少个 Go 文件")
+_ = r.Run(ctx, rei.Print(os.Stdout)) // 正文增量 + 工具调用 + 成本摘要
+```
+
+`rei.PrintText` 只打印正文。需要自定义事件渲染、审批交互或 DB 存储时，用下面 1–4 的完整装配——**门面包只是一层糖，不是新的抽象层**，绕开它不会失去任何能力。
+
 ### 1. 接一个模型
 
 ```go
@@ -324,6 +344,7 @@ fmt.Println(store.Aggregate(sess.ID()).CostMicro) // µUSD
 | 加工具 | `tools.Tool` | `CanParallel=true` 表示只读、可并发 |
 | 换审批交互 | `events.Approver` | 或直接用 `Session` 的 FIFO |
 | 加工件提示 | `agents.WithSystemPromptExtra` | 与基础契约分层拼接，字节稳定 |
+| 契约规范与引擎边界 | — | 见 [docs/design/contract-first-adk.md](docs/design/contract-first-adk.md)：六段契约规范、契约清单、contracttest、ADR |
 
 ## 事件模型
 
@@ -393,6 +414,7 @@ go test -race ./...    # 竞态检测（推荐在 CI 里跑）
 
 ```
 .
+├── rei.go              门面包：New / Ask / Run / Close + Print / PrintText
 ├── core/               消息 · 工具调用 · 用量 · 成本（零依赖）
 ├── events/             事件契约（Type / Base / Handler / Approver）
 ├── provider/           Provider 接口 + OpenAI 兼容流式实现 + 错误分类 + 退避
@@ -409,8 +431,17 @@ go test -race ./...    # 竞态检测（推荐在 CI 里跑）
 ├── metrics/            调用账本（JSONL + 聚合）
 ├── provider/anthropic/ Anthropic Messages 流式实现
 ├── session/            会话容器 + 审批 FIFO + 持久化 + 任务结果回填
+├── docs/               文档：索引 / 待办 / 契约化演进设计
 └── examples/quickstart 可运行示例
 ```
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/README.md](docs/README.md) | 文档索引与约定 |
+| [docs/design/contract-first-adk.md](docs/design/contract-first-adk.md) | 契约化演进设计：契约判据、六段规范、契约清单与缺口、contracttest、引擎边界 ADR、版本兼容、演进阶段 |
+| [docs/TODO.md](docs/TODO.md) | 待办清单（P0 / P1 / P2，含证据与验收标准） |
 
 ## 语言约定
 
