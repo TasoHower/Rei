@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
 	"github.com/tasohower/rei/provider"
+	"github.com/tasohower/rei/session"
 )
 
 // fakeProvider 是最小可用的模型接入：一次调用只回一段正文然后结束。
@@ -147,5 +149,35 @@ func TestRunReturnsProviderError(t *testing.T) {
 	}
 	if err := rt.Run(context.Background(), nil); err == nil {
 		t.Fatal("上游失败时 Run 应当返回错误")
+	}
+}
+
+type failingStore struct{}
+
+func (failingStore) Save(context.Context, session.Snapshot) error { return errors.New("磁盘满了") }
+func (failingStore) Load(context.Context, string) (session.Snapshot, error) {
+	return session.Snapshot{}, nil
+}
+
+func TestWithLoggerForwardsToSession(t *testing.T) {
+	var buf bytes.Buffer
+	rt, err := New(
+		WithProvider(fakeProvider{text: "ok"}, "fake-model"),
+		WithStore(failingStore{}),
+		WithLogger(slog.New(slog.NewTextHandler(&buf, nil))),
+	)
+	if err != nil {
+		t.Fatalf("New 失败：%v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	if err := rt.Ask(context.Background(), "hi"); err != nil {
+		t.Fatalf("Ask 失败：%v", err)
+	}
+	if err := rt.Run(context.Background(), nil); err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	if out := buf.String(); !strings.Contains(out, "持久化") {
+		t.Fatalf("门面包未把 logger 传给会话：%q", out)
 	}
 }

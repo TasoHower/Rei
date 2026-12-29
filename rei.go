@@ -114,7 +114,10 @@ func New(opts ...Option) (*Runtime, error) {
 		return nil, err
 	}
 
-	sessOpts := []session.Option{session.WithStore(cfg.store)}
+	sessOpts := []session.Option{
+		session.WithStore(cfg.store),
+		session.WithLogger(cfg.logger),
+	}
 	if cfg.approval {
 		sessOpts = append(sessOpts, session.WithHumanApproval())
 	}

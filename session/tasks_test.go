@@ -1,7 +1,9 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -99,5 +101,35 @@ func TestTodoSurvivesSnapshot(t *testing.T) {
 	items := restored.List()
 	if len(items) != 1 || items[0].Text != "把 README 补全" {
 		t.Fatalf("待办未恢复：%+v", items)
+	}
+}
+
+func TestTaskDeliveryFailureIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	s := newSession(t, &scriptedProvider{steps: []scriptStep{textStep("x")}},
+		WithLogger(slog.New(slog.NewTextHandler(&buf, nil))))
+	if err := s.Shutdown(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	s.deliverTaskResult(taskEndForTest("t1"))
+	out := buf.String()
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "t1") || !strings.Contains(out, "已关闭") {
+		t.Fatalf("关闭后的投递失败应写 Warn 日志：%q", out)
+	}
+}
+
+func TestTaskDeliveryQueueFullIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	s := newSession(t, &scriptedProvider{steps: []scriptStep{textStep("x")}},
+		WithMaxQueue(1), WithLogger(slog.New(slog.NewTextHandler(&buf, nil))))
+	if err := s.Ask(context.Background(), core.NewUserTextMessage("占位")); err != nil {
+		t.Fatal(err)
+	}
+
+	s.deliverTaskResult(taskEndForTest("t1"))
+	out := buf.String()
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "t1") || !strings.Contains(out, "队列") {
+		t.Fatalf("队列满丢弃旧输入应写 Warn 日志：%q", out)
 	}
 }

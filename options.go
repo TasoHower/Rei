@@ -2,6 +2,7 @@ package rei
 
 import (
 	"github.com/tasohower/rei/compress"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/provider"
 	"github.com/tasohower/rei/session"
 	"github.com/tasohower/rei/tools"
@@ -26,6 +27,7 @@ type config struct {
 	readOnly      bool
 	approval      bool
 	compressor    compress.Compressor
+	logger        logx.Logger
 	// err 是选项阶段收集到的第一个错误。
 	err error
 }
@@ -114,4 +116,9 @@ func WithApproval() Option {
 // WithCompressor 替换压缩策略；不指定时使用近窗压缩器（不调用模型）。
 func WithCompressor(compressor compress.Compressor) Option {
 	return func(c *config) { c.compressor = compressor }
+}
+
+// WithLogger 注入结构化日志；未注入时默认丢弃。*slog.Logger 满足 logx.Logger。
+func WithLogger(l logx.Logger) Option {
+	return func(c *config) { c.logger = l }
 }

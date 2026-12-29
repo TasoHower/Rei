@@ -16,6 +16,7 @@ import (
 	"github.com/tasohower/rei/agents"
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/subagent"
 	"github.com/tasohower/rei/todo"
 )
@@ -48,6 +49,7 @@ type config struct {
 	todos           *todo.Store
 	humanApproval   bool
 	policy          events.ApprovalPolicy
+	logger          logx.Logger
 }
 
 // WithMaxQueue 设置输入队列长度。
@@ -93,6 +95,12 @@ func WithApprovalPolicy(p events.ApprovalPolicy) Option {
 	return func(c *config) { c.policy = p }
 }
 
+// WithLogger 注入结构化日志（默认丢弃）。*slog.Logger 满足 logx.Logger；
+// 日志只用于兜底与降级路径，不替代事件契约。
+func WithLogger(l logx.Logger) Option {
+	return func(c *config) { c.logger = l }
+}
+
 // Session 是一个长时会话。
 type Session struct {
 	id     string
@@ -101,6 +109,7 @@ type Session struct {
 	todos  *todo.Store
 	cfg    config
 	approv *approvalQueue
+	logger logx.Logger
 
 	mu       sync.Mutex
 	history  []core.Message
@@ -134,6 +143,7 @@ func New(id string, loop *agents.AgentLoop, opts ...Option) (*Session, error) {
 		todos:  cfg.todos,
 		cfg:    cfg,
 		approv: newApprovalQueue(cfg.approvalTimeout),
+		logger: logx.OrNop(cfg.logger),
 	}
 	if err := s.restore(context.Background()); err != nil {
 		return nil, err
@@ -342,6 +352,8 @@ func (s *Session) persist(ctx context.Context, handler events.EventHandler, runI
 			Base:    events.Base{RunID: runID, Time: time.Now()},
 			Message: err.Error(),
 		})
+		s.logger.Error("session: 持久化检查点失败",
+			"session", s.id, "run", runID, "revision", snap.Revision, "err", err)
 		return
 	}
 	s.mu.Lock()
@@ -366,9 +378,12 @@ func (s *Session) deliverTaskResult(end events.TaskEnd) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		s.logger.Warn("session: 会话已关闭，后台任务结果未投递",
+			"session", s.id, "task", end.TaskID, "status", end.Status)
 		return
 	}
-	if len(s.inbox) >= s.cfg.maxQueue {
+	evicted := len(s.inbox) >= s.cfg.maxQueue
+	if evicted {
 		// 队列满时丢最旧的排队输入，保住任务结果：它对应已经花掉的算力。
 		s.inbox = s.inbox[1:]
 	}
@@ -377,6 +392,11 @@ func (s *Session) deliverTaskResult(end events.TaskEnd) {
 	s.usage.Add(end.Usage)
 	handler := s.lastHandler
 	s.mu.Unlock()
+
+	if evicted {
+		s.logger.Warn("session: 输入队列已满，丢弃最旧输入以接收后台任务结果",
+			"session", s.id, "task", end.TaskID, "max_queue", s.cfg.maxQueue)
+	}
 
 	events.Emit(context.Background(), handler, &events.TaskResultDelivered{
 		Base:   events.Base{RunID: end.RunID, ParentRunID: end.ParentRunID, Time: time.Now()},

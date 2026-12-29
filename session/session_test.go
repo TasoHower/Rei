@@ -1,10 +1,13 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -332,5 +335,40 @@ func TestRestoreRejectsCorruptHistory(t *testing.T) {
 	_, err := New("s1", mustLoop(t, &scriptedProvider{steps: []scriptStep{textStep("x")}}), WithStore(corruptStore{}))
 	if err == nil {
 		t.Fatal("非法历史应当让会话启动失败")
+	}
+}
+
+func TestPersistFailureIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	s := newSession(t, &scriptedProvider{steps: []scriptStep{textStep("ok")}},
+		WithStore(failingStore{}), WithLogger(logger))
+	if err := s.Ask(context.Background(), core.NewUserTextMessage("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "持久化") || !strings.Contains(out, "session=s1") {
+		t.Fatalf("持久化失败应写 Error 日志：%q", out)
+	}
+}
+
+func TestDefaultLoggerIsSilent(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	s := newSession(t, &scriptedProvider{steps: []scriptStep{textStep("ok")}}, WithStore(failingStore{}))
+	if err := s.Ask(context.Background(), core.NewUserTextMessage("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("未注入 logger 时不应输出日志：%q", buf.String())
 	}
 }
