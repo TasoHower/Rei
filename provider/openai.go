@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 )
 
 // OpenAIConfig 是 OpenAI 兼容端点的配置。
@@ -27,6 +28,8 @@ type OpenAIConfig struct {
 	HTTPClient *http.Client
 	// Headers 追加到每个请求（例如网关的自定义鉴权头）。
 	Headers map[string]string
+	// Logger 可选；未指定时使用进程默认 logger（默认静默）。
+	Logger logx.Logger
 }
 
 // OpenAI 是 OpenAI 兼容的 /chat/completions 流式客户端。
@@ -36,12 +39,15 @@ type OpenAI struct {
 	path    string
 	client  *http.Client
 	headers map[string]string
+	logger  logx.Logger
 }
 
 // NewOpenAI 构造客户端。
 func NewOpenAI(cfg OpenAIConfig) (*OpenAI, error) {
+	log := logx.OrDefault(cfg.Logger)
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
+		log.Error("[NewOpenAI] base URL is empty")
 		return nil, errors.New("provider: BaseURL 不能为空")
 	}
 	path := cfg.Path
@@ -52,7 +58,9 @@ func NewOpenAI(cfg OpenAIConfig) (*OpenAI, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 120 * time.Second}
 	}
-	return &OpenAI{baseURL: base, apiKey: cfg.APIKey, path: path, client: client, headers: cfg.Headers}, nil
+	log.Info("[NewOpenAI] client initialized",
+		"path", path, "has_api_key", cfg.APIKey != "", "has_custom_headers", len(cfg.Headers) > 0)
+	return &OpenAI{baseURL: base, apiKey: cfg.APIKey, path: path, client: client, headers: cfg.Headers, logger: cfg.Logger}, nil
 }
 
 // ---------------------------------------------------------------- 请求结构
@@ -129,12 +137,17 @@ type oaiChunk struct {
 
 // Stream 发起一次流式请求。
 func (o *OpenAI) Stream(ctx context.Context, req Request) (Stream, error) {
+	log := logx.FromContextOr(ctx, o.logger)
+	log.Debug("[OpenAI.Stream] request starting",
+		"model", req.Model, "messages", len(req.Messages), "tools", len(req.Tools), "max_tokens", req.MaxTokens)
 	body, err := json.Marshal(o.buildRequest(req))
 	if err != nil {
+		log.Error("[OpenAI.Stream] encode request failed", "err", logx.Clip(err.Error(), 200))
 		return nil, fmt.Errorf("provider: 编码请求失败：%w", err)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, o.baseURL+o.path, bytes.NewReader(body))
 	if err != nil {
+		log.Error("[OpenAI.Stream] build request failed", "err", logx.Clip(err.Error(), 200))
 		return nil, fmt.Errorf("provider: 构造请求失败：%w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -149,8 +162,10 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) (Stream, error) {
 	resp, err := o.client.Do(httpReq)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
+			log.Warn("[OpenAI.Stream] request canceled", "err", ctxErr)
 			return nil, &Error{Kind: KindCanceled, Message: ctxErr.Error()}
 		}
+		log.Error("[OpenAI.Stream] request failed", "err", logx.Clip(err.Error(), 200))
 		return nil, &Error{Kind: KindGeneric, Message: err.Error()}
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -158,11 +173,15 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) (Stream, error) {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		pe := ClassifyHTTPError(resp.StatusCode, string(raw))
 		pe.RetryAfter = ParseRetryAfter(resp.Header.Get("Retry-After"))
+		log.Warn("[OpenAI.Stream] upstream returned non-200",
+			"status", resp.StatusCode, "kind", string(pe.Kind), "body_bytes", len(raw),
+			"retry_after_ms", pe.RetryAfter.Milliseconds())
 		return nil, pe
 	}
 
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	log.Debug("[OpenAI.Stream] stream opened", "model", req.Model)
 	return &openaiStream{body: resp.Body, scanner: sc, calls: map[int]*toolAcc{}}, nil
 }
 
@@ -381,8 +400,12 @@ func (s *openaiStream) Close() error {
 
 // Complete 把一条流折叠成一次结果，供压缩器/一次性调用使用。
 func Complete(ctx context.Context, p Provider, req Request) (*Result, error) {
+	log := logx.FromContext(ctx)
+	log.Debug("[Complete] request starting",
+		"model", req.Model, "messages", len(req.Messages), "tools", len(req.Tools), "max_tokens", req.MaxTokens)
 	stream, err := p.Stream(ctx, req)
 	if err != nil {
+		log.Error("[Complete] stream failed", "err", logx.Clip(err.Error(), 200))
 		return nil, err
 	}
 	defer func() { _ = stream.Close() }()
@@ -395,6 +418,7 @@ func Complete(ctx context.Context, p Provider, req Request) (*Result, error) {
 			break
 		}
 		if err != nil {
+			log.Error("[Complete] stream receive failed", "err", logx.Clip(err.Error(), 200))
 			return nil, err
 		}
 		switch ch.Kind {
@@ -418,5 +442,9 @@ func Complete(ctx context.Context, p Provider, req Request) (*Result, error) {
 	if res.FinishReason == "" {
 		res.FinishReason = "stop"
 	}
+	log.Debug("[Complete] request finished",
+		"model", req.Model, "finish_reason", res.FinishReason,
+		"input_tokens", res.Usage.Input, "output_tokens", res.Usage.Output,
+		"text_bytes", len(res.Text), "tool_calls", len(res.ToolCalls))
 	return res, nil
 }

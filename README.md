@@ -104,6 +104,7 @@ Session        长时容器 —— 跨 Run 的状态都在这里
 | Anthropic Messages | 流式 SSE、thinking signature、tool_use 拼装、cache usage 映射 | `provider/anthropic/` |
 | Trace 投影 | 5 类 span（run / llm / tool / compress / plan），只取元数据，按 call_id / span id 回查 | `trace/trace.go` |
 | Plan 模式 | `plan_submit / plan_update` + 4 个 plan 事件 + 可注入提示的计划存储 | `plan/` |
+| 日志 | 可注入 `logx.Logger`（`*slog.Logger` 直接满足），默认静默；`logx.NewWriter` 支持自定义 `FormatFunc` | `logx/` |
 
 **刻意没有做**：hooks、定时任务、IM 网关、插件市场、真沙箱。原因见「设计边界」——它们属于宿主或产品形态。
 
@@ -318,6 +319,26 @@ _ = sess.Run(ctx, func(c context.Context, e events.Event) {
 })
 fmt.Println(store.Aggregate(sess.ID()).CostMicro) // µUSD
 ```
+
+### 日志
+
+Rei 默认不输出任何日志。需要日志时注入任意 `logx.Logger`（`*slog.Logger` 天然满足），或用 `logx.NewWriter(w, format)` 控制输出格式：
+
+```go
+// format 为 nil 时使用默认文本格式；传入自定义 FormatFunc 可输出 JSON、脱敏或裁剪字段。
+logger := logx.NewWriter(os.Stderr, func(r logx.Record) string {
+    return fmt.Sprintf("%s [%s] %s", r.Time.Format(time.RFC3339), r.Level, r.Msg)
+})
+
+r, _ := rei.New(
+    rei.WithOpenAI(baseURL, apiKey, model),
+    rei.WithLogger(logger),
+)
+// 也可以直接注入 session / agents / tools / mcp / subagent / metrics 的 WithLogger。
+// 未接入具体组件时，可用 logx.SetDefault(logger) 设置进程级默认日志。
+```
+
+`FormatFunc` 接收 `logx.Record`（`Time` / `Level` / `Msg` / `Attrs`），返回空串表示丢弃该条日志。
 
 ## 核心 API
 

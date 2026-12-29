@@ -32,6 +32,7 @@ import (
 	"github.com/tasohower/rei/compress"
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/session"
 	"github.com/tasohower/rei/tools"
 	"github.com/tasohower/rei/tools/builtin"
@@ -69,22 +70,28 @@ func New(opts ...Option) (*Runtime, error) {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	log := logx.OrDefault(cfg.logger)
 	if cfg.err != nil {
+		log.Error("[New] invalid runtime options", "err", logx.Clip(cfg.err.Error(), 300))
 		return nil, cfg.err
 	}
 	if cfg.prov == nil {
+		log.Error("[New] provider is required")
 		return nil, errors.New("rei: 必须指定模型接入（WithOpenAI 或 WithProvider）")
 	}
 	if cfg.model == "" {
+		log.Error("[New] model is required")
 		return nil, errors.New("rei: 必须指定模型名")
 	}
 
 	engine := cfg.engine
 	if engine == nil {
-		engine = tools.NewEngine()
+		engine = tools.NewEngine(tools.WithLogger(cfg.logger))
 	}
 	if cfg.workspace != "" {
 		if err := builtin.RegisterWorkspace(engine, cfg.workspace); err != nil {
+			log.Error("[New] workspace registration failed",
+				"workspace", cfg.workspace, "err", logx.Clip(err.Error(), 300))
 			return nil, err
 		}
 	}
@@ -98,6 +105,7 @@ func New(opts ...Option) (*Runtime, error) {
 	}
 
 	loopOpts := []agents.Option{
+		agents.WithLogger(cfg.logger),
 		agents.WithModel(cfg.model),
 		agents.WithToolEngine(engine),
 		agents.WithMaxIterations(cfg.maxIterations),
@@ -111,6 +119,7 @@ func New(opts ...Option) (*Runtime, error) {
 	}
 	loop, err := agents.NewAgentLoop(cfg.prov, loopOpts...)
 	if err != nil {
+		log.Error("[New] agent loop initialization failed", "err", logx.Clip(err.Error(), 300))
 		return nil, err
 	}
 
@@ -123,8 +132,13 @@ func New(opts ...Option) (*Runtime, error) {
 	}
 	sess, err := session.New(cfg.sessionID, loop, sessOpts...)
 	if err != nil {
+		log.Error("[New] session initialization failed",
+			"session", cfg.sessionID, "err", logx.Clip(err.Error(), 300))
 		return nil, err
 	}
+	log.Info("[New] runtime initialized",
+		"session", cfg.sessionID, "model", cfg.model, "tools", len(engine.Names()),
+		"workspace", cfg.workspace, "read_only", cfg.readOnly, "approval", cfg.approval)
 	return &Runtime{loop: loop, sess: sess}, nil
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/provider"
 )
 
@@ -34,6 +35,7 @@ func (l *AgentLoop) streamOnce(ctx context.Context, msgs []core.Message, handler
 	}
 
 	var lastErr error
+	log := logx.FromContext(ctx)
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if attempt > 1 {
 			if err := l.backoff.Sleep(ctx, attempt-1); err != nil {
@@ -48,6 +50,11 @@ func (l *AgentLoop) streamOnce(ctx context.Context, msgs []core.Message, handler
 
 		pe := provider.Classify(err)
 		retryable := pe.Retryable() && attempt < attempts
+		if retryable {
+			log.Warn("[streamOnce] llm call failed, retrying",
+				"kind", string(pe.Kind), "attempt", attempt, "max_attempts", attempts,
+				"message", logx.Clip(pe.Message, 200))
+		}
 		events.Emit(ctx, handler, &events.LLMError{
 			Base:      l.base(env, idx),
 			Kind:      string(pe.Kind),
@@ -81,6 +88,9 @@ func (l *AgentLoop) streamAttempt(ctx context.Context, msgs []core.Message, hand
 		}
 	}
 
+	log := logx.FromContext(ctx)
+	log.Debug("[streamAttempt] calling provider",
+		"model", l.model, "messages", len(msgs), "tools", len(req.Tools), "max_tokens", l.maxToken)
 	events.Emit(ctx, handler, &events.LLMStart{Base: l.base(env, idx), Model: l.model, MessageCount: len(msgs)})
 	start := time.Now()
 

@@ -13,6 +13,7 @@ import (
 	"github.com/tasohower/rei/agents"
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 )
 
 // 任务相关错误。
@@ -92,6 +93,7 @@ type Registry struct {
 	wg       sync.WaitGroup
 	onDone   []func(events.TaskEnd)
 	closed   bool
+	logger   logx.Logger
 }
 
 // RegistryOption 配置注册表。
@@ -124,6 +126,21 @@ func WithMaxDepth(n int) RegistryOption {
 	}
 }
 
+// WithLogger 注入结构化日志；未注入时使用进程默认 logger（默认静默）。
+func WithLogger(l logx.Logger) RegistryOption {
+	return func(r *Registry) { r.logger = l }
+}
+
+// SetLogger 更新注册表使用的 logger（会话装配时用）。
+func (r *Registry) SetLogger(l logx.Logger) {
+	r.mu.Lock()
+	r.logger = l
+	if r.journal != nil {
+		r.journal.logger = l
+	}
+	r.mu.Unlock()
+}
+
 // NewRegistry 构造注册表。
 func NewRegistry(opts ...RegistryOption) *Registry {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -137,6 +154,11 @@ func NewRegistry(opts ...RegistryOption) *Registry {
 	for _, opt := range opts {
 		opt(r)
 	}
+	if r.journal != nil {
+		r.journal.logger = r.logger
+	}
+	logx.OrDefault(r.logger).Info("[NewRegistry] task registry initialized",
+		"timeout", r.timeout.String(), "max_depth", r.maxDepth, "has_journal", r.journal != nil)
 	return r
 }
 
@@ -152,23 +174,29 @@ func (r *Registry) OnDone(fn func(events.TaskEnd)) {
 
 // Spawn 登记并启动一个后台任务，立即返回快照。
 func (r *Registry) Spawn(ctx context.Context, req SpawnRequest) (TaskSnapshot, error) {
+	log := logx.FromContextOr(ctx, r.logger)
 	if req.Loop == nil {
+		log.Warn("[Spawn] rejected: missing agent loop")
 		return TaskSnapshot{}, errors.New("subagent: 任务缺少 AgentLoop")
 	}
 	if req.Name == "" {
 		req.Name = "task"
 	}
 	if req.Prompt == "" {
+		log.Warn("[Spawn] rejected: empty prompt", "name", req.Name)
 		return TaskSnapshot{}, errors.New("subagent: 任务缺少 prompt")
 	}
 	childDepth := req.Depth + 1
 	if childDepth > r.maxDepth {
+		log.Warn("[Spawn] rejected: depth limit exceeded",
+			"depth", childDepth, "max_depth", r.maxDepth)
 		return TaskSnapshot{}, ErrDepthExceeded
 	}
 
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
+		log.Warn("[Spawn] rejected: registry closed")
 		return TaskSnapshot{}, ErrRegistryClose
 	}
 	maxTurn := req.MaxTurns
@@ -198,6 +226,7 @@ func (r *Registry) Spawn(ctx context.Context, req SpawnRequest) (TaskSnapshot, e
 	}
 	// 先建好可取消的 ctx：Interrupt 在任务刚启动时也必须生效。
 	taskCtx, taskCancel := context.WithTimeout(r.baseCtx, r.timeout)
+	taskCtx = logx.WithContext(taskCtx, logx.FromContextOr(ctx, r.logger))
 	t.cancel = taskCancel
 	r.tasks[id] = t
 	r.wg.Add(1)
@@ -214,6 +243,9 @@ func (r *Registry) Spawn(ctx context.Context, req SpawnRequest) (TaskSnapshot, e
 		Type: RecordStart, TaskID: id, ParentRunID: req.ParentRunID,
 		Name: req.Name, Text: truncateRunes(req.Prompt, turnTextCap),
 	})
+	log.Info("[Spawn] background task spawned",
+		"task", id, "name", req.Name, "parent_run", req.ParentRunID,
+		"depth", childDepth, "max_turns", maxTurn, "prompt_len", len(req.Prompt))
 
 	go r.run(taskCtx, t, t.done, []core.Message{core.NewUserTextMessage(req.Prompt)})
 	return r.snapshot(t), nil
@@ -223,6 +255,8 @@ func (r *Registry) Spawn(ctx context.Context, req SpawnRequest) (TaskSnapshot, e
 func (r *Registry) run(ctx context.Context, t *task, done chan struct{}, history []core.Message) {
 	defer r.wg.Done()
 	defer close(done)
+	logx.FromContextOr(ctx, r.logger).Debug("[run] background task run starting",
+		"task", t.snap.ID, "turns", t.maxTurn, "history", len(history))
 
 	lastText := ""
 	var failure error
@@ -266,10 +300,10 @@ func (r *Registry) run(ctx context.Context, t *task, done chan struct{}, history
 		break
 	}
 
-	r.finish(t, lastText, failure)
+	r.finish(ctx, t, lastText, failure)
 }
 
-func (r *Registry) finish(t *task, text string, failure error) {
+func (r *Registry) finish(ctx context.Context, t *task, text string, failure error) {
 	status := events.TaskCompleted
 	errText := ""
 	if failure != nil {
@@ -304,6 +338,18 @@ func (r *Registry) finish(t *task, text string, failure error) {
 		Type: RecordEnd, TaskID: snap.ID, Status: status,
 		Text: snap.Result, Err: errText, Usage: snap.Usage,
 	})
+	log := logx.FromContextOr(ctx, r.logger)
+	fields := []any{
+		"task", snap.ID, "status", status, "result_len", len(snap.Result),
+		"err_len", len(errText), "duration_ms", time.Since(snap.CreatedAt).Milliseconds(),
+		"input_tokens", snap.Usage.Input, "output_tokens", snap.Usage.Output,
+		"cost_micro_usd", snap.Usage.Cost.Total(),
+	}
+	if status == events.TaskCompleted {
+		log.Info("[finish] background task completed", fields...)
+	} else {
+		log.Warn("[finish] background task ended abnormally", fields...)
+	}
 	if deliver != nil {
 		// 定向投递：结果回到「发起它的那个运行」，而不是主会话。
 		deliver(end)
@@ -319,24 +365,29 @@ func (r *Registry) finish(t *task, text string, failure error) {
 // 语义：不新建任务、不丢上下文；运行中的任务请改用 Send，
 // 避免两条 goroutine 抢同一 history。
 func (r *Registry) Resume(ctx context.Context, taskID, message string) (TaskSnapshot, error) {
+	log := logx.FromContextOr(ctx, r.logger)
 	r.mu.Lock()
 	t, ok := r.tasks[taskID]
 	if !ok {
 		r.mu.Unlock()
+		log.Warn("[Resume] task not found", "task", taskID)
 		return TaskSnapshot{}, ErrTaskNotFound
 	}
 	if r.closed {
 		r.mu.Unlock()
+		log.Warn("[Resume] rejected: registry closed", "task", taskID)
 		return TaskSnapshot{}, ErrRegistryClose
 	}
 	select {
 	case <-t.done:
 	default:
 		r.mu.Unlock()
+		log.Warn("[Resume] rejected: task still running", "task", taskID)
 		return TaskSnapshot{}, ErrTaskRunning
 	}
 	if len(t.history) == 0 {
 		r.mu.Unlock()
+		log.Warn("[Resume] rejected: task has no history", "task", taskID)
 		return TaskSnapshot{}, ErrTaskFinished
 	}
 
@@ -349,6 +400,7 @@ func (r *Registry) Resume(ctx context.Context, taskID, message string) (TaskSnap
 		history = append(history, core.NewUserTextMessage(message))
 	}
 	taskCtx, cancel := context.WithTimeout(r.baseCtx, r.timeout)
+	taskCtx = logx.WithContext(taskCtx, logx.FromContextOr(ctx, r.logger))
 	t.cancel = cancel
 	snap := t.snap
 	handler := t.handler
@@ -365,48 +417,59 @@ func (r *Registry) Resume(ctx context.Context, taskID, message string) (TaskSnap
 		})
 		r.journalAppend(JournalRecord{Type: RecordMessage, TaskID: taskID, Text: truncateRunes(message, turnTextCap)})
 	}
+	log.Info("[Resume] background task resumed",
+		"task", taskID, "has_message", strings.TrimSpace(message) != "", "message_len", len(message))
 	go r.run(taskCtx, t, done, history)
 	return snap, nil
 }
 
 // Send 给运行中的任务追加一条指令。
 func (r *Registry) Send(taskID, message string) error {
+	log := logx.OrDefault(r.logger)
 	r.mu.Lock()
 	t, ok := r.tasks[taskID]
 	r.mu.Unlock()
 	if !ok {
+		log.Warn("[Send] task not found", "task", taskID)
 		return ErrTaskNotFound
 	}
 	select {
 	case <-t.done:
+		log.Warn("[Send] rejected: task finished", "task", taskID)
 		return ErrTaskFinished
 	default:
 	}
 	select {
 	case t.inbox <- message:
+		log.Info("[Send] message queued for background task", "task", taskID, "message_len", len(message))
 		return nil
 	default:
+		log.Warn("[Send] rejected: task inbox full", "task", taskID)
 		return ErrTaskInboxFull
 	}
 }
 
 // Interrupt 取消任务。
 func (r *Registry) Interrupt(taskID string) error {
+	log := logx.OrDefault(r.logger)
 	r.mu.Lock()
 	t, ok := r.tasks[taskID]
 	cancel := t2cancel(t)
 	r.mu.Unlock()
 	if !ok {
+		log.Warn("[Interrupt] task not found", "task", taskID)
 		return ErrTaskNotFound
 	}
 	select {
 	case <-t.done:
+		log.Warn("[Interrupt] rejected: task finished", "task", taskID)
 		return ErrTaskFinished
 	default:
 	}
 	if cancel != nil {
 		cancel()
 	}
+	log.Info("[Interrupt] task interrupt requested", "task", taskID)
 	return nil
 }
 
@@ -479,16 +542,20 @@ func (r *Registry) Wait(taskID string) {
 
 // Close 取消全部任务并等待收尾。
 func (r *Registry) Close() {
+	log := logx.OrDefault(r.logger)
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
 		return
 	}
 	r.closed = true
+	tasks := len(r.tasks)
 	r.mu.Unlock()
+	log.Info("[Close] task registry closing", "tasks", tasks)
 
 	r.cancel()
 	r.wg.Wait()
+	log.Info("[Close] task registry closed", "tasks", tasks)
 }
 
 func (r *Registry) journalAppend(rec JournalRecord) {
@@ -496,7 +563,10 @@ func (r *Registry) journalAppend(rec JournalRecord) {
 		return
 	}
 	// journal 写失败不影响任务本身：事实仍在内存里，下一个检查点会带上。
-	_ = r.journal.Append(rec)
+	if err := r.journal.Append(rec); err != nil {
+		logx.OrDefault(r.logger).Warn("[journalAppend] journal append failed, task continues",
+			"task", rec.TaskID, "type", rec.Type, "err", err)
+	}
 }
 
 func (r *Registry) snapshot(t *task) TaskSnapshot {

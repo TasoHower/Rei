@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/todo"
 )
 
@@ -61,38 +62,48 @@ func NewMemoryStore() *MemoryStore {
 }
 
 // Save 实现 Store。
-func (m *MemoryStore) Save(_ context.Context, snap Snapshot) error {
+func (m *MemoryStore) Save(ctx context.Context, snap Snapshot) error {
+	log := logx.FromContext(ctx)
 	if snap.SessionID == "" {
+		log.Error("[MemoryStore.Save] snapshot missing session id")
 		return errors.New("session: 快照缺少 SessionID")
 	}
 	next, err := nextRevision(snap, m.load(snap.SessionID))
 	if err != nil {
+		log.Error("[MemoryStore.Save] revision update failed", "session", snap.SessionID, "err", err)
 		return err
 	}
 	checksum, err := next.computeChecksum()
 	if err != nil {
+		log.Error("[MemoryStore.Save] checksum compute failed", "session", snap.SessionID, "err", err)
 		return err
 	}
 	next.Checksum = checksum
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.data[snap.SessionID] = next
+	log.Debug("[MemoryStore.Save] snapshot saved", "session", snap.SessionID, "revision", next.Revision)
 	return nil
 }
 
 // Load 实现 Store。
-func (m *MemoryStore) Load(_ context.Context, sessionID string) (Snapshot, error) {
+func (m *MemoryStore) Load(ctx context.Context, sessionID string) (Snapshot, error) {
+	log := logx.FromContext(ctx)
 	snap := m.load(sessionID)
 	if snap.Checksum == "" {
+		log.Debug("[MemoryStore.Load] snapshot not found, cold start", "session", sessionID)
 		return Snapshot{SessionID: sessionID}, nil
 	}
 	want, err := snap.computeChecksum()
 	if err != nil {
+		log.Error("[MemoryStore.Load] checksum compute failed", "session", sessionID, "err", err)
 		return Snapshot{}, err
 	}
 	if want != snap.Checksum {
+		log.Error("[MemoryStore.Load] checksum mismatch", "session", sessionID)
 		return Snapshot{}, ErrChecksum
 	}
+	log.Debug("[MemoryStore.Load] snapshot loaded", "session", sessionID, "revision", snap.Revision)
 	return snap, nil
 }
 
@@ -144,13 +155,17 @@ type FileStore struct {
 
 // NewFileStore 创建目录并返回文件存储。
 func NewFileStore(dir string) (*FileStore, error) {
+	log := logx.Default()
 	abs, err := filepath.Abs(dir)
 	if err != nil {
+		log.Error("[NewFileStore] resolve directory failed", "dir", dir, "err", err)
 		return nil, err
 	}
 	if err := os.MkdirAll(abs, 0o700); err != nil {
+		log.Error("[NewFileStore] create directory failed", "dir", abs, "err", err)
 		return nil, err
 	}
+	log.Info("[NewFileStore] file store initialized", "dir", abs)
 	return &FileStore{dir: abs}, nil
 }
 
@@ -170,8 +185,10 @@ func (f *FileStore) lockPath(sessionID string) string {
 //
 // 提交顺序：flock → 读旧值算 revision → 旧文件转 .bak → 写 tmp → fsync → rename → fsync(dir)。
 // 任何一步失败都不会破坏已有的 .bak，读取侧因此总有可回退的版本。
-func (f *FileStore) Save(_ context.Context, snap Snapshot) error {
+func (f *FileStore) Save(ctx context.Context, snap Snapshot) error {
+	log := logx.FromContext(ctx)
 	if snap.SessionID == "" {
+		log.Error("[FileStore.Save] snapshot missing session id")
 		return errors.New("session: 快照缺少 SessionID")
 	}
 	f.mu.Lock()
@@ -179,69 +196,86 @@ func (f *FileStore) Save(_ context.Context, snap Snapshot) error {
 
 	release, err := lockFile(f.lockPath(snap.SessionID))
 	if err != nil {
+		log.Error("[FileStore.Save] lock failed", "session", snap.SessionID, "err", err)
 		return fmt.Errorf("session: 加锁失败：%w", err)
 	}
 	defer release()
 
 	prev, err := f.loadLocked(snap.SessionID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Error("[FileStore.Save] load previous snapshot failed", "session", snap.SessionID, "err", err)
 		return err
 	}
 	next, err := nextRevision(snap, prev)
 	if err != nil {
+		log.Error("[FileStore.Save] revision update failed", "session", snap.SessionID, "err", err)
 		return err
 	}
 	checksum, err := next.computeChecksum()
 	if err != nil {
+		log.Error("[FileStore.Save] checksum compute failed", "session", snap.SessionID, "err", err)
 		return err
 	}
 	next.Checksum = checksum
 
 	raw, err := json.Marshal(next)
 	if err != nil {
+		log.Error("[FileStore.Save] snapshot encode failed", "session", snap.SessionID, "err", err)
 		return err
 	}
 
 	// 旧文件转 .bak：读侧在 checksum 失败时回退到它。
 	if oldRaw, err := os.ReadFile(f.path(snap.SessionID)); err == nil {
 		if err := writeAtomicFile(f.backupPath(snap.SessionID), oldRaw); err != nil {
+			log.Error("[FileStore.Save] backup write failed", "session", snap.SessionID, "err", err)
 			return err
 		}
 	}
 
 	if err := writeAtomicFile(f.path(snap.SessionID), raw); err != nil {
+		log.Error("[FileStore.Save] snapshot write failed", "session", snap.SessionID, "err", err)
 		return err
 	}
 	if d, err := os.Open(f.dir); err == nil {
 		_ = d.Sync()
 		_ = d.Close()
 	}
+	log.Info("[FileStore.Save] snapshot saved",
+		"session", snap.SessionID, "revision", next.Revision, "bytes", len(raw))
 	return nil
 }
 
 // Load 实现 Store：主文件损坏或校验失败时回退到 .bak。
-func (f *FileStore) Load(_ context.Context, sessionID string) (Snapshot, error) {
+func (f *FileStore) Load(ctx context.Context, sessionID string) (Snapshot, error) {
+	log := logx.FromContext(ctx)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	release, err := lockFile(f.lockPath(sessionID))
 	if err != nil {
+		log.Error("[FileStore.Load] lock failed", "session", sessionID, "err", err)
 		return Snapshot{}, fmt.Errorf("session: 加锁失败：%w", err)
 	}
 	defer release()
 
 	snap, mainErr := f.loadLocked(sessionID)
 	if mainErr == nil {
+		log.Info("[FileStore.Load] snapshot loaded", "session", sessionID, "revision", snap.Revision)
 		return snap, nil
 	}
 	if errors.Is(mainErr, os.ErrNotExist) {
+		log.Debug("[FileStore.Load] snapshot not found, cold start", "session", sessionID)
 		return Snapshot{SessionID: sessionID}, nil
 	}
 
 	// 主文件不可用：尝试 .bak；没有可用备份时把真实原因抛回去。
 	if fallback, bakErr := f.loadLockedPath(f.backupPath(sessionID)); bakErr == nil {
+		log.Warn("[FileStore.Load] primary snapshot failed, loaded backup",
+			"session", sessionID, "revision", fallback.Revision,
+			"err", logx.Clip(mainErr.Error(), 200))
 		return fallback, nil
 	}
+	log.Error("[FileStore.Load] snapshot load failed", "session", sessionID, "err", logx.Clip(mainErr.Error(), 200))
 	return Snapshot{}, mainErr
 }
 

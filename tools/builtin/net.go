@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -42,17 +43,25 @@ func (t *httpGetTool) Parameters() json.RawMessage {
 }
 
 func (t *httpGetTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		URL     string            `json:"url"`
 		Headers map[string]string `json:"headers"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[httpGetTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if len(args.URL) > maxURLLength {
+		log.Warn("[httpGetTool.Call] url too long", "url_len", len(args.URL))
 		return tools.ErrorResult("url is too long")
 	}
+	host := "unknown"
+	if u, err := url.Parse(args.URL); err == nil {
+		host = u.Hostname()
+	}
 	if err := checkPublicURL(args.URL); err != nil {
+		log.Warn("[httpGetTool.Call] url blocked", "host", host, "err", logx.Clip(err.Error(), 200))
 		return tools.ErrorResult("%v", err)
 	}
 
@@ -70,6 +79,7 @@ func (t *httpGetTool) Call(ctx context.Context, call core.ToolCall) tools.Result
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, args.URL, nil)
 	if err != nil {
+		log.Warn("[httpGetTool.Call] request build failed", "host", host, "err", logx.Clip(err.Error(), 200))
 		return tools.ErrorResult("invalid request: %v", err)
 	}
 	req.Header.Set("User-Agent", "rei/0.1")
@@ -79,12 +89,15 @@ func (t *httpGetTool) Call(ctx context.Context, call core.ToolCall) tools.Result
 
 	resp, err := client.Do(req)
 	if err != nil {
+		log.Warn("[httpGetTool.Call] fetch failed", "host", host, "err", logx.Clip(err.Error(), 200))
 		return tools.ErrorResult("fetch failed: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, httpMaxBytes+1))
 	if err != nil {
+		log.Warn("[httpGetTool.Call] response read failed",
+			"host", host, "status", resp.StatusCode, "err", logx.Clip(err.Error(), 200))
 		return tools.ErrorResult("read failed: %v", err)
 	}
 	truncated := len(body) > httpMaxBytes
@@ -94,13 +107,20 @@ func (t *httpGetTool) Call(ctx context.Context, call core.ToolCall) tools.Result
 
 	text := string(body)
 	if strings.ContainsRune(text[:min(len(text), 512)], 0) {
+		log.Warn("[httpGetTool.Call] binary response refused",
+			"host", host, "status", resp.StatusCode, "content_type", resp.Header.Get("Content-Type"))
 		return tools.ErrorResult("response looks binary (%s); refusing to inline it", resp.Header.Get("Content-Type"))
 	}
 
 	header := fmt.Sprintf("HTTP %d %s\ncontent-type: %s\n\n", resp.StatusCode, http.StatusText(resp.StatusCode), resp.Header.Get("Content-Type"))
 	res := tools.Result{Content: header + text, Truncated: truncated, Metadata: map[string]any{"status": resp.StatusCode}}
 	if resp.StatusCode >= 400 {
+		log.Warn("[httpGetTool.Call] http fetch returned error status",
+			"host", host, "status", resp.StatusCode, "bytes", len(body), "truncated", truncated)
 		res.IsError = true
+	} else {
+		log.Info("[httpGetTool.Call] http fetch completed",
+			"host", host, "status", resp.StatusCode, "bytes", len(body), "truncated", truncated)
 	}
 	return res
 }

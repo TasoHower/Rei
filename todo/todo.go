@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -37,18 +38,43 @@ var (
 
 // Store 是待办存储。
 type Store struct {
-	mu    sync.Mutex
-	next  int
-	items []Item
+	mu     sync.Mutex
+	next   int
+	items  []Item
+	logger logx.Logger
+}
+
+// Option 配置待办存储。
+type Option func(*Store)
+
+// WithLogger 注入结构化日志；未注入时使用进程默认 logger（默认静默）。
+func WithLogger(l logx.Logger) Option {
+	return func(s *Store) { s.logger = l }
 }
 
 // NewStore 构造存储。
-func NewStore() *Store { return &Store{} }
+func NewStore(opts ...Option) *Store {
+	s := &Store{}
+	for _, opt := range opts {
+		opt(s)
+	}
+	logx.OrDefault(s.logger).Info("[NewStore] todo store initialized")
+	return s
+}
+
+// SetLogger 更新存储使用的 logger（会话装配时用）。
+func (s *Store) SetLogger(l logx.Logger) {
+	s.mu.Lock()
+	s.logger = l
+	s.mu.Unlock()
+}
 
 // Add 追加一条待办。
 func (s *Store) Add(text string) (Item, error) {
+	log := logx.OrDefault(s.logger)
 	text = strings.TrimSpace(text)
 	if text == "" {
+		log.Warn("[Add] rejected empty todo text")
 		return Item{}, ErrEmptyText
 	}
 	s.mu.Lock()
@@ -56,14 +82,17 @@ func (s *Store) Add(text string) (Item, error) {
 	s.next++
 	item := Item{ID: s.next, Text: text, Status: StatusPending}
 	s.items = append(s.items, item)
+	log.Info("[Add] todo added", "id", item.ID, "status", item.Status, "text_len", len(item.Text))
 	return item, nil
 }
 
 // Update 修改状态。
 func (s *Store) Update(id int, status string) (Item, error) {
+	log := logx.OrDefault(s.logger)
 	switch status {
 	case StatusPending, StatusInProgress, StatusDone:
 	default:
+		log.Warn("[Update] invalid status", "id", id, "status", status)
 		return Item{}, ErrBadStatus
 	}
 	s.mu.Lock()
@@ -71,9 +100,11 @@ func (s *Store) Update(id int, status string) (Item, error) {
 	for i := range s.items {
 		if s.items[i].ID == id {
 			s.items[i].Status = status
+			log.Info("[Update] todo updated", "id", id, "status", status)
 			return s.items[i], nil
 		}
 	}
+	log.Warn("[Update] todo not found", "id", id)
 	return Item{}, ErrNotFound
 }
 
@@ -95,6 +126,7 @@ func (s *Store) Restore(items []Item) {
 			s.next = it.ID
 		}
 	}
+	logx.OrDefault(s.logger).Info("[Restore] todo items restored", "count", len(items), "next_id", s.next)
 }
 
 // PromptFragment 渲染成英文系统提示片段。
@@ -121,11 +153,15 @@ func Tools(store *Store) []tools.Tool {
 
 // Register 注册待办工具。
 func Register(eng *tools.Engine, store *Store) error {
-	for _, t := range Tools(store) {
+	log := logx.Default()
+	list := Tools(store)
+	for _, t := range list {
 		if err := eng.Register(t); err != nil {
+			log.Error("[Register] todo tool registration failed", "tool", t.Name(), "err", err)
 			return err
 		}
 	}
+	log.Info("[Register] todo tools registered", "count", len(list))
 	return nil
 }
 
@@ -138,13 +174,16 @@ func (t *addTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`)
 }
 
-func (t *addTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *addTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Text string `json:"text"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[addTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
+	log.Debug("[addTool.Call] adding todo", "text_len", len(args.Text))
 	item, err := t.store.Add(args.Text)
 	if err != nil {
 		return tools.ErrorResult("%v", err)
@@ -164,14 +203,17 @@ func (t *updateTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"id":{"type":"integer"},"status":{"type":"string","enum":["pending","in_progress","done"]}},"required":["id","status"]}`)
 }
 
-func (t *updateTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *updateTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		ID     int    `json:"id"`
 		Status string `json:"status"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[updateTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
+	log.Debug("[updateTool.Call] updating todo", "id", args.ID, "status", args.Status)
 	item, err := t.store.Update(args.ID, args.Status)
 	if err != nil {
 		return tools.ErrorResult("%v", err)
@@ -189,8 +231,10 @@ func (t *listTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{}}`)
 }
 
-func (t *listTool) Call(context.Context, core.ToolCall) tools.Result {
-	raw, _ := json.Marshal(t.store.List())
+func (t *listTool) Call(ctx context.Context, _ core.ToolCall) tools.Result {
+	items := t.store.List()
+	logx.FromContext(ctx).Debug("[listTool.Call] listing todos", "count", len(items))
+	raw, _ := json.Marshal(items)
 	return tools.Result{Content: string(raw)}
 }
 

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tasohower/rei/logx"
 )
 
 // 步骤状态。
@@ -71,20 +73,28 @@ type Store struct {
 }
 
 // NewStore 构造计划存储。
-func NewStore() *Store { return &Store{} }
+func NewStore() *Store {
+	logx.Default().Debug("[NewStore] plan store initialized")
+	return &Store{}
+}
 
 // Submit 提交一份新计划并重置全部步骤状态。
-func (s *Store) Submit(_ context.Context, text string, steps []Step) (Plan, error) {
+func (s *Store) Submit(ctx context.Context, text string, steps []Step) (Plan, error) {
+	log := logx.FromContext(ctx)
 	if strings.TrimSpace(text) == "" {
+		log.Warn("[Submit] rejected empty plan")
 		return Plan{}, ErrEmptyPlan
 	}
 	if len([]rune(text)) > MaxPlanSize {
+		log.Warn("[Submit] rejected oversized plan", "text_len", len(text))
 		return Plan{}, fmt.Errorf("plan: 计划正文超过 %d 字符", MaxPlanSize)
 	}
 	if len(steps) == 0 {
+		log.Warn("[Submit] rejected plan without steps")
 		return Plan{}, ErrNoSteps
 	}
 	if len(steps) > MaxSteps {
+		log.Warn("[Submit] rejected too many steps", "steps", len(steps), "max_steps", MaxSteps)
 		return Plan{}, ErrTooMany
 	}
 
@@ -92,6 +102,7 @@ func (s *Store) Submit(_ context.Context, text string, steps []Step) (Plan, erro
 	for i, step := range steps {
 		title := strings.TrimSpace(step.Title)
 		if title == "" {
+			log.Warn("[Submit] rejected step without title", "step", i+1)
 			return Plan{}, fmt.Errorf("plan: 第 %d 个步骤缺少标题", i+1)
 		}
 		normalized = append(normalized, Step{
@@ -105,22 +116,39 @@ func (s *Store) Submit(_ context.Context, text string, steps []Step) (Plan, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.plan = Plan{Text: strings.TrimSpace(text), Steps: normalized, Revision: s.plan.Revision + 1, Updated: time.Now()}
+	log.Info("[Submit] plan submitted",
+		"revision", s.plan.Revision, "steps", len(normalized), "text_len", len(s.plan.Text))
 	return s.plan.Clone(), nil
 }
 
 // Start 把某一步标记为进行中。
-func (s *Store) Start(_ context.Context, index int) (Plan, error) {
-	return s.transition(index, StatusInProgress, "")
+func (s *Store) Start(ctx context.Context, index int) (Plan, error) {
+	plan, err := s.transition(index, StatusInProgress, "")
+	if err != nil {
+		logx.FromContext(ctx).Warn("[Start] plan step start failed", "step", index, "err", err)
+		return plan, err
+	}
+	logx.FromContext(ctx).Info("[Start] plan step started", "step", index, "revision", plan.Revision)
+	return plan, nil
 }
 
 // Complete 把某一步标记为终态（completed / failed / skipped）。
-func (s *Store) Complete(_ context.Context, index int, status, note string) (Plan, error) {
+func (s *Store) Complete(ctx context.Context, index int, status, note string) (Plan, error) {
+	log := logx.FromContext(ctx)
 	switch status {
 	case StatusCompleted, StatusFailed, StatusSkipped:
 	default:
+		log.Warn("[Complete] invalid step status", "step", index, "status", status)
 		return Plan{}, ErrBadStatus
 	}
-	return s.transition(index, status, note)
+	plan, err := s.transition(index, status, note)
+	if err != nil {
+		log.Warn("[Complete] plan step update failed", "step", index, "status", status, "err", err)
+		return plan, err
+	}
+	log.Info("[Complete] plan step updated",
+		"step", index, "status", status, "revision", plan.Revision, "note_len", len(note))
+	return plan, nil
 }
 
 func (s *Store) transition(index int, status, note string) (Plan, error) {

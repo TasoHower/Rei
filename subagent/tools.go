@@ -6,23 +6,29 @@ import (
 
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
 // Register 把后台任务相关的四个工具注册到引擎上：
 // agent_spawn / agent_send / agent_interrupt / task_output。
 func Register(eng *tools.Engine, reg *Registry) error {
-	for _, t := range []tools.Tool{
+	log := logx.Default()
+	list := []tools.Tool{
 		&spawnTool{reg: reg},
 		&sendTool{reg: reg},
 		&interruptTool{reg: reg},
 		&resumeTool{reg: reg},
 		&outputTool{reg: reg},
-	} {
+	}
+	for _, t := range list {
 		if err := eng.Register(t); err != nil {
+			log.Error("[Register] background task tool registration failed",
+				"tool", t.Name(), "err", err)
 			return err
 		}
 	}
+	log.Info("[Register] background task tools registered", "count", len(list))
 	return nil
 }
 
@@ -43,13 +49,16 @@ func (t *spawnTool) Parameters() json.RawMessage {
 }
 
 func (t *spawnTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Task string `json:"task"`
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[spawnTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
+	log.Debug("[spawnTool.Call] spawning background task", "name", args.Name, "task_len", len(args.Task))
 	info, _ := events.RunInfoFrom(ctx)
 	snap, err := t.reg.Spawn(ctx, SpawnRequest{
 		Name:        args.Name,
@@ -60,8 +69,10 @@ func (t *spawnTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
 		Deliver:     info.Deliver,
 	})
 	if err != nil {
+		log.Warn("[spawnTool.Call] spawn failed", "name", args.Name, "err", logx.Clip(err.Error(), 200))
 		return tools.ErrorResult("spawn failed: %v", err)
 	}
+	log.Debug("[spawnTool.Call] background task spawned", "task", snap.ID, "status", snap.Status)
 	raw, _ := json.Marshal(map[string]any{
 		"task_id": snap.ID,
 		"status":  snap.Status,
@@ -88,14 +99,17 @@ func (t *sendTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"task_id":{"type":"string"},"message":{"type":"string"}},"required":["task_id","message"]}`)
 }
 
-func (t *sendTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *sendTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		TaskID  string `json:"task_id"`
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[sendTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
+	log.Debug("[sendTool.Call] sending message to task", "task", args.TaskID, "message_len", len(args.Message))
 	if err := t.reg.Send(args.TaskID, args.Message); err != nil {
 		return tools.ErrorResult("send failed: %v", err)
 	}
@@ -118,13 +132,16 @@ func (t *interruptTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"]}`)
 }
 
-func (t *interruptTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *interruptTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		TaskID string `json:"task_id"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[interruptTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
+	log.Debug("[interruptTool.Call] interrupting task", "task", args.TaskID)
 	if err := t.reg.Interrupt(args.TaskID); err != nil {
 		return tools.ErrorResult("interrupt failed: %v", err)
 	}
@@ -148,13 +165,16 @@ func (t *resumeTool) Parameters() json.RawMessage {
 }
 
 func (t *resumeTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		TaskID  string `json:"task_id"`
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[resumeTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
+	log.Debug("[resumeTool.Call] resuming task", "task", args.TaskID, "message_len", len(args.Message))
 	snap, err := t.reg.Resume(ctx, args.TaskID, args.Message)
 	if err != nil {
 		return tools.ErrorResult("resume failed: %v", err)
@@ -179,19 +199,25 @@ func (t *outputTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"task_id":{"type":"string","description":"Task id, or empty to list all tasks."},"mode":{"type":"string","enum":["status","latest","all"],"description":"Defaults to status."}}}`)
 }
 
-func (t *outputTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *outputTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		TaskID string `json:"task_id"`
 		Mode   string `json:"mode"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[outputTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
 
 	if args.TaskID == "" {
-		raw, _ := json.Marshal(t.reg.List())
+		all := t.reg.List()
+		log.Debug("[outputTool.Call] listing background tasks", "count", len(all))
+		raw, _ := json.Marshal(all)
 		return tools.Result{Content: string(raw)}
 	}
+	log.Debug("[outputTool.Call] reading background task",
+		"task", args.TaskID, "mode", args.Mode)
 
 	snap, err := t.reg.Snapshot(args.TaskID)
 	if err != nil {

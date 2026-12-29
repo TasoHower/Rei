@@ -350,7 +350,7 @@ func TestPersistFailureIsLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "持久化") || !strings.Contains(out, "session=s1") {
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "persist") || !strings.Contains(out, "session=s1") {
 		t.Fatalf("持久化失败应写 Error 日志：%q", out)
 	}
 }

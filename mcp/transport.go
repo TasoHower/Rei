@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/tasohower/rei/logx"
 )
 
 // Transport 是一条 MCP 消息通道。每条消息是一个完整的 JSON-RPC 帧。
@@ -109,6 +111,9 @@ func (t *StdioTransport) WithDir(dir string) *StdioTransport {
 
 // Start 启动子进程并开始读 stdout。
 func (t *StdioTransport) Start(ctx context.Context) error {
+	log := logx.FromContext(ctx)
+	log.Debug("[StdioTransport.Start] starting stdio process",
+		"command", t.command, "args", len(t.args), "dir", t.dir)
 	cmd := exec.Command(t.command, t.args...)
 	cmd.Dir = t.dir
 	cmd.Env = append(os.Environ(), flattenEnv(t.env)...)
@@ -123,6 +128,8 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 	}
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
+		log.Error("[StdioTransport.Start] process start failed",
+			"command", t.command, "err", logx.Clip(err.Error(), 300))
 		return fmt.Errorf("mcp: 启动 %s 失败：%w", t.command, err)
 	}
 	t.cmd = cmd
@@ -139,6 +146,8 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 			t.q.push(append([]byte(nil), line...))
 		}
 		if err := scanner.Err(); err != nil {
+			logx.Default().Warn("[StdioTransport.Start] stdout read failed",
+				"command", t.command, "err", logx.Clip(err.Error(), 300))
 			t.q.fail(err)
 			return
 		}
@@ -149,6 +158,7 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 		_ = cmd.Wait()
 		t.q.close()
 	}()
+	log.Info("[StdioTransport.Start] stdio process started", "command", t.command, "pid", cmd.Process.Pid)
 	// 注意：这里不监听 ctx。启动用的 ctx 通常只是「连接超时」，
 	// 一旦它到期就关闭传输，会让后续调用全部失败——生命周期应由 Close 控制。
 	_ = ctx
@@ -156,15 +166,20 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 }
 
 // Send 写一行 JSON。
-func (t *StdioTransport) Send(_ context.Context, payload []byte) error {
+func (t *StdioTransport) Send(ctx context.Context, payload []byte) error {
+	log := logx.FromContext(ctx)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || t.stdin == nil {
+		log.Warn("[StdioTransport.Send] rejected: transport closed", "command", t.command)
 		return errors.New("mcp: stdio 传输已关闭")
 	}
 	if _, err := t.stdin.Write(append(payload, '\n')); err != nil {
+		log.Warn("[StdioTransport.Send] stdin write failed",
+			"command", t.command, "bytes", len(payload), "err", logx.Clip(err.Error(), 300))
 		return err
 	}
+	log.Debug("[StdioTransport.Send] message sent", "command", t.command, "bytes", len(payload))
 	return nil
 }
 
@@ -190,6 +205,7 @@ func (t *StdioTransport) Close() error {
 		_ = cmd.Process.Kill()
 	}
 	t.q.close()
+	logx.Default().Info("[StdioTransport.Close] stdio process closed", "command", t.command)
 	return nil
 }
 
@@ -222,8 +238,12 @@ func (t *HTTPTransport) Start(context.Context) error { return nil }
 
 // Send 发送请求，并把响应消息推入队列。
 func (t *HTTPTransport) Send(ctx context.Context, payload []byte) error {
+	log := logx.FromContext(ctx)
+	host := transportHost(t.url)
+	log.Debug("[HTTPTransport.Send] sending http request", "host", host, "bytes", len(payload))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, bytes.NewReader(payload))
 	if err != nil {
+		log.Error("[HTTPTransport.Send] request build failed", "host", host, "err", logx.Clip(err.Error(), 300))
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -234,11 +254,14 @@ func (t *HTTPTransport) Send(ctx context.Context, payload []byte) error {
 
 	resp, err := t.client.Do(req)
 	if err != nil {
+		log.Warn("[HTTPTransport.Send] request failed", "host", host, "err", logx.Clip(err.Error(), 300))
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
+		log.Warn("[HTTPTransport.Send] upstream returned error status",
+			"host", host, "status", resp.StatusCode, "body_bytes", len(body))
 		return fmt.Errorf("mcp: HTTP %d：%s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
@@ -248,11 +271,15 @@ func (t *HTTPTransport) Send(ctx context.Context, payload []byte) error {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
+		log.Warn("[HTTPTransport.Send] response read failed", "host", host, "err", logx.Clip(err.Error(), 300))
 		return err
 	}
 	if len(bytes.TrimSpace(body)) > 0 {
 		t.q.push(body)
 	}
+	log.Debug("[HTTPTransport.Send] response received",
+		"host", host, "status", resp.StatusCode, "bytes", len(body),
+		"sse", strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream"))
 	return nil
 }
 
@@ -262,6 +289,7 @@ func (t *HTTPTransport) Recv(ctx context.Context) ([]byte, error) { return t.q.r
 // Close 实现 Transport。
 func (t *HTTPTransport) Close() error {
 	t.q.close()
+	logx.Default().Info("[HTTPTransport.Close] http transport closed", "host", transportHost(t.url))
 	return nil
 }
 
@@ -291,8 +319,12 @@ func NewSSETransport(url string, headers map[string]string) *SSETransport {
 // 一旦握手完成就取消，会把长连接一起cancel 掉，后续调用全部无响应。
 // 生命周期改由 Close 控制。
 func (t *SSETransport) Start(ctx context.Context) error {
+	log := logx.FromContext(ctx)
+	host := transportHost(t.url)
+	log.Debug("[SSETransport.Start] opening sse stream", "host", host)
 	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodGet, t.url, nil)
 	if err != nil {
+		log.Error("[SSETransport.Start] request build failed", "host", host, "err", logx.Clip(err.Error(), 300))
 		return err
 	}
 	req.Header.Set("Accept", "text/event-stream")
@@ -301,10 +333,13 @@ func (t *SSETransport) Start(ctx context.Context) error {
 	}
 	resp, err := t.client.Do(req)
 	if err != nil {
+		log.Error("[SSETransport.Start] request failed", "host", host, "err", logx.Clip(err.Error(), 300))
 		return err
 	}
 	if resp.StatusCode >= 400 {
 		_ = resp.Body.Close()
+		log.Warn("[SSETransport.Start] upstream returned error status",
+			"host", host, "status", resp.StatusCode)
 		return fmt.Errorf("mcp: SSE 端点返回 %d", resp.StatusCode)
 	}
 	t.body = resp.Body
@@ -328,22 +363,30 @@ func (t *SSETransport) Start(ctx context.Context) error {
 		t.mu.Lock()
 		t.postURL = resolveURL(t.url, endpoint)
 		t.mu.Unlock()
+		log.Info("[SSETransport.Start] sse stream connected",
+			"host", host, "endpoint_host", transportHost(t.postURL))
 		return nil
 	case <-ctx.Done():
+		log.Warn("[SSETransport.Start] sse handshake canceled", "host", host, "err", ctx.Err())
 		return ctx.Err()
 	}
 }
 
 // Send 向 POST 端点投递消息（响应走事件流）。
 func (t *SSETransport) Send(ctx context.Context, payload []byte) error {
+	log := logx.FromContext(ctx)
 	t.mu.Lock()
 	postURL := t.postURL
 	t.mu.Unlock()
 	if postURL == "" {
+		log.Warn("[SSETransport.Send] rejected: sse transport not ready")
 		return errors.New("mcp: SSE 传输尚未就绪")
 	}
+	log.Debug("[SSETransport.Send] posting message",
+		"host", transportHost(postURL), "bytes", len(payload))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, postURL, bytes.NewReader(payload))
 	if err != nil {
+		log.Error("[SSETransport.Send] request build failed", "err", logx.Clip(err.Error(), 300))
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -352,13 +395,18 @@ func (t *SSETransport) Send(ctx context.Context, payload []byte) error {
 	}
 	resp, err := t.client.Do(req)
 	if err != nil {
+		log.Warn("[SSETransport.Send] request failed",
+			"host", transportHost(postURL), "err", logx.Clip(err.Error(), 300))
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 	if resp.StatusCode >= 400 {
+		log.Warn("[SSETransport.Send] upstream returned error status",
+			"host", transportHost(postURL), "status", resp.StatusCode)
 		return fmt.Errorf("mcp: SSE 投递返回 %d", resp.StatusCode)
 	}
+	log.Debug("[SSETransport.Send] message accepted", "host", transportHost(postURL), "status", resp.StatusCode)
 	return nil
 }
 
@@ -371,7 +419,16 @@ func (t *SSETransport) Close() error {
 		_ = t.body.Close()
 	}
 	t.q.close()
+	logx.Default().Info("[SSETransport.Close] sse transport closed", "host", transportHost(t.url))
 	return nil
+}
+
+func transportHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "unknown"
+	}
+	return u.Hostname()
 }
 
 func resolveURL(base, ref string) string {

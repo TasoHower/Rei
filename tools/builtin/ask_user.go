@@ -9,6 +9,7 @@ import (
 
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -31,24 +32,30 @@ func (t *askUserTool) Parameters() json.RawMessage {
 }
 
 func (t *askUserTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Questions []events.Question `json:"questions"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[askUserTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if len(args.Questions) == 0 {
+		log.Warn("[askUserTool.Call] no questions provided")
 		return tools.ErrorResult("at least one question is required")
 	}
 	if len(args.Questions) > 8 {
+		log.Warn("[askUserTool.Call] too many questions", "questions", len(args.Questions))
 		return tools.ErrorResult("at most 8 questions are allowed")
 	}
 
 	info, _ := events.RunInfoFrom(ctx)
 	if info.Asker == nil {
+		log.Warn("[askUserTool.Call] no asker configured", "questions", len(args.Questions))
 		return tools.ErrorResult("no asker is configured for this run; decide from the repository or ask in the final answer instead")
 	}
 
+	log.Debug("[askUserTool.Call] asking user questions", "questions", len(args.Questions))
 	events.Emit(ctx, info.Emit, &events.AskUserQuestion{
 		Base:      events.Base{RunID: info.RunID, ParentRunID: info.ParentRunID, Depth: info.Depth, Time: time.Now()},
 		CallID:    call.ID,
@@ -57,11 +64,15 @@ func (t *askUserTool) Call(ctx context.Context, call core.ToolCall) tools.Result
 
 	answers, err := info.Asker.Ask(ctx, args.Questions)
 	if err != nil {
+		log.Warn("[askUserTool.Call] ask failed", "questions", len(args.Questions), "err", logx.Clip(err.Error(), 200))
 		return tools.ErrorResult("ask failed: %v", err)
 	}
 	if len(answers) == 0 {
+		log.Warn("[askUserTool.Call] user dismissed questions", "questions", len(args.Questions))
 		return tools.ErrorResult("the human dismissed the questions; do not assume an answer")
 	}
+	log.Info("[askUserTool.Call] user answered questions",
+		"questions", len(args.Questions), "answers", len(answers))
 
 	var b strings.Builder
 	for i, ans := range answers {

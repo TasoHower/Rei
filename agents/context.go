@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tasohower/rei/logx"
 )
 
 // 项目指令文件与长度上限。
@@ -35,6 +37,8 @@ func LoadProjectInstructions(root string) string {
 		if len(text) > maxInstructionsBytes {
 			text = text[:maxInstructionsBytes] + "\n… (truncated)"
 		}
+		logx.Default().Info("[LoadProjectInstructions] project instructions loaded",
+			"root", root, "file", name, "bytes", len(text))
 		return text
 	}
 	return ""

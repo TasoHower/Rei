@@ -114,7 +114,7 @@ func TestTaskDeliveryFailureIsLogged(t *testing.T) {
 
 	s.deliverTaskResult(taskEndForTest("t1"))
 	out := buf.String()
-	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "t1") || !strings.Contains(out, "已关闭") {
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "t1") || !strings.Contains(out, "closed") {
 		t.Fatalf("关闭后的投递失败应写 Warn 日志：%q", out)
 	}
 }
@@ -129,7 +129,7 @@ func TestTaskDeliveryQueueFullIsLogged(t *testing.T) {
 
 	s.deliverTaskResult(taskEndForTest("t1"))
 	out := buf.String()
-	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "t1") || !strings.Contains(out, "队列") {
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "t1") || !strings.Contains(out, "inbox full") {
 		t.Fatalf("队列满丢弃旧输入应写 Warn 日志：%q", out)
 	}
 }

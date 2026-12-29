@@ -11,6 +11,7 @@ import (
 
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/provider"
 	"github.com/tasohower/rei/session"
 )
@@ -177,7 +178,41 @@ func TestWithLoggerForwardsToSession(t *testing.T) {
 	if err := rt.Run(context.Background(), nil); err != nil {
 		t.Fatalf("Run 失败：%v", err)
 	}
-	if out := buf.String(); !strings.Contains(out, "持久化") {
+	if out := buf.String(); !strings.Contains(out, "persist") {
 		t.Fatalf("门面包未把 logger 传给会话：%q", out)
+	}
+}
+
+func TestRuntimeLoggerPropagatesAcrossPackages(t *testing.T) {
+	var buf bytes.Buffer
+	rt, err := New(
+		WithProvider(fakeProvider{text: "ok"}, "fake-model"),
+		WithWorkspace(t.TempDir()),
+		WithLogger(logx.NewWriter(&buf, nil)),
+	)
+	if err != nil {
+		t.Fatalf("New 失败：%v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	if err := rt.Ask(context.Background(), "hi"); err != nil {
+		t.Fatalf("Ask 失败：%v", err)
+	}
+	if err := rt.Run(context.Background(), nil); err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"[New] runtime initialized",
+		"[NewAgentLoop] agent loop initialized",
+		"[Register] tool registered",
+		"[New] session initialized",
+		"[RunStream] run finished",
+		"[Run] run finished",
+		"[persist] checkpoint saved",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("日志缺少 %q：\n%s", want, out)
+		}
 	}
 }

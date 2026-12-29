@@ -2,6 +2,7 @@ package logx
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -37,7 +38,7 @@ func TestNewWriterDefaultFormat(t *testing.T) {
 	var buf bytes.Buffer
 	NewWriter(&buf, nil).Info("started", "session", "s1")
 	out := buf.String()
-	if !strings.Contains(out, "[INFO] started") || !strings.Contains(out, "session=s1") {
+	if !strings.Contains(out, "[INFO] started, session=s1") {
 		t.Fatalf("默认格式输出 = %q", out)
 	}
 }
@@ -68,5 +69,45 @@ func TestOrNop(t *testing.T) {
 	custom := slog.New(slog.NewTextHandler(&buf, nil))
 	if OrNop(custom) != custom {
 		t.Fatal("注入的 logger 应原样返回")
+	}
+}
+
+func TestDefaultAndSetDefault(t *testing.T) {
+	prev := Default()
+	defer SetDefault(prev)
+
+	var buf bytes.Buffer
+	custom := slog.New(slog.NewTextHandler(&buf, nil))
+	SetDefault(custom)
+	if Default() != custom {
+		t.Fatal("SetDefault 后 Default 应返回注入 logger")
+	}
+	FromContext(context.Background()).Info("global-message")
+	if !strings.Contains(buf.String(), "global-message") {
+		t.Fatalf("无 context logger 时应回退到 Default：%q", buf.String())
+	}
+
+	SetDefault(nil)
+	if Default() != Nop() {
+		t.Fatal("SetDefault(nil) 应恢复 Nop")
+	}
+}
+
+func TestContextLoggerOverridesFallback(t *testing.T) {
+	var buf bytes.Buffer
+	ctxLogger := slog.New(slog.NewTextHandler(&buf, nil))
+	ctx := WithContext(context.Background(), ctxLogger)
+
+	if got := FromContext(ctx); got != ctxLogger {
+		t.Fatal("FromContext 应返回 context 中的 logger")
+	}
+	if got := FromContextOr(ctx, Nop()); got != ctxLogger {
+		t.Fatal("FromContextOr 应优先返回 context 中的 logger")
+	}
+
+	fallback := slog.New(slog.NewTextHandler(&buf, nil))
+	FromContextOr(context.Background(), fallback).Warn("fallback-message")
+	if !strings.Contains(buf.String(), "fallback-message") {
+		t.Fatalf("无 context logger 时应使用 fallback：%q", buf.String())
 	}
 }

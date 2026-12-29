@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 )
 
 // Kind 是 span 类型。
@@ -410,6 +411,7 @@ func NewRecorder(limit int) *Recorder {
 	if limit <= 0 {
 		limit = 2000
 	}
+	logx.Default().Debug("[NewRecorder] trace recorder initialized", "limit", limit)
 	return &Recorder{limit: limit}
 }
 

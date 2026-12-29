@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 )
 
 // 引擎默认值。
@@ -91,6 +92,7 @@ type Engine struct {
 	maxOutput   int
 	maxImages   int
 	maxImageSz  int
+	logger      logx.Logger
 }
 
 // Option 配置引擎。
@@ -135,6 +137,11 @@ func WithImageLimits(count, bytesPerImage int) Option {
 	}
 }
 
+// WithLogger 注入结构化日志；未注入时使用进程默认 logger（默认静默）。
+func WithLogger(l logx.Logger) Option {
+	return func(e *Engine) { e.logger = l }
+}
+
 // NewEngine 构造带默认值的引擎。
 func NewEngine(opts ...Option) *Engine {
 	e := &Engine{
@@ -148,28 +155,38 @@ func NewEngine(opts ...Option) *Engine {
 	for _, opt := range opts {
 		opt(e)
 	}
+	logx.OrDefault(e.logger).Info("[NewEngine] tool engine initialized",
+		"max_parallel", e.maxParallel, "tool_timeout", e.timeout.String(),
+		"max_output_bytes", e.maxOutput, "max_images", e.maxImages,
+		"max_image_bytes", e.maxImageSz)
 	return e
 }
 
 // Register 注册一个工具。工具名唯一；重名返回错误而不是静默覆盖。
 func (e *Engine) Register(t Tool) error {
+	log := logx.OrDefault(e.logger)
 	if t == nil {
+		log.Error("[Register] rejected nil tool")
 		return errors.New("tools: 工具为 nil")
 	}
 	name := strings.TrimSpace(t.Name())
 	if name == "" {
+		log.Error("[Register] rejected tool without name")
 		return errors.New("tools: 工具缺少名称")
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, ok := e.tools[name]; ok {
+		log.Error("[Register] duplicate tool registration", "tool", name)
 		return fmt.Errorf("tools: 工具 %q 重复注册", name)
 	}
 	if err := validateSchema(t.Parameters()); err != nil {
+		log.Error("[Register] invalid tool schema", "tool", name, "err", err)
 		return fmt.Errorf("tools: %s: %w", name, err)
 	}
 	e.tools[name] = t
 	e.order = append(e.order, name)
+	log.Info("[Register] tool registered", "tool", name, "parallel", t.CanParallel())
 	return nil
 }
 
@@ -217,6 +234,11 @@ func (e *Engine) Names() []string {
 // Execute 执行一批调用，并保持模型给出的顺序返回结果。
 // 连续的可并行调用组成一个批次并发执行；遇到串行工具时先冲刷待执行批次，再单独执行。
 func (e *Engine) Execute(ctx context.Context, calls []core.ToolCall) []ExecResult {
+	if e.logger != nil {
+		ctx = logx.WithContext(ctx, logx.FromContextOr(ctx, e.logger))
+	}
+	log := logx.FromContext(ctx)
+	start := time.Now()
 	results := make([]ExecResult, len(calls))
 	i := 0
 	for i < len(calls) {
@@ -231,6 +253,26 @@ func (e *Engine) Execute(ctx context.Context, calls []core.ToolCall) []ExecResul
 		}
 		e.runBatch(ctx, calls[i:j], results[i:j])
 		i = j
+	}
+	errorsCount := 0
+	truncatedCount := 0
+	for i := range results {
+		if results[i].Result.IsError {
+			errorsCount++
+		}
+		if results[i].Result.Truncated {
+			truncatedCount++
+		}
+	}
+	log.Debug("[Execute] tool batch finished",
+		"calls", len(calls), "errors", errorsCount, "truncated", truncatedCount,
+		"duration_ms", time.Since(start).Milliseconds())
+	if errorsCount > 0 {
+		log.Warn("[Execute] some tool calls failed",
+			"calls", len(calls), "errors", errorsCount, "truncated", truncatedCount)
+	}
+	if truncatedCount > 0 {
+		log.Info("[Execute] tool results truncated", "truncated", truncatedCount)
 	}
 	return results
 }

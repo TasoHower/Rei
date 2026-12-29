@@ -20,6 +20,7 @@ import (
 	"github.com/tasohower/rei/agents"
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -97,23 +98,30 @@ func (t *ExploreTool) Parameters() json.RawMessage {
 }
 
 func (t *ExploreTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Task string `json:"task"`
 	}
 	if err := json.Unmarshal([]byte(defaultJSON(call.Arguments)), &args); err != nil {
+		log.Warn("[ExploreTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
 	if strings.TrimSpace(args.Task) == "" {
+		log.Warn("[ExploreTool.Call] task is empty")
 		return tools.ErrorResult("task is required")
 	}
 
 	info, _ := events.RunInfoFrom(ctx)
 	childDepth := info.Depth + 1
 	if childDepth > t.maxDepth {
+		log.Warn("[ExploreTool.Call] depth limit reached",
+			"depth", childDepth, "max_depth", t.maxDepth)
 		return tools.ErrorResult("sub-agent depth limit reached (max %d)", t.maxDepth)
 	}
 
 	childRunID := newTaskID("run")
+	log.Debug("[ExploreTool.Call] starting read-only sub-agent",
+		"child_run_id", childRunID, "depth", childDepth, "task_len", len(args.Task))
 	childCtx := events.WithRunInfo(ctx, events.RunInfo{
 		RunID:       childRunID,
 		ParentRunID: info.RunID,
@@ -128,12 +136,19 @@ func (t *ExploreTool) Call(ctx context.Context, call core.ToolCall) tools.Result
 		Messages:    []core.Message{core.NewUserTextMessage(args.Task)},
 	}, info.Emit)
 	if err != nil {
+		log.Warn("[ExploreTool.Call] sub-agent failed",
+			"child_run_id", childRunID, "err", logx.Clip(err.Error(), 200))
 		return tools.ErrorResult("sub-agent failed: %v", err)
 	}
 	text := strings.TrimSpace(res.FinalText)
 	if text == "" {
+		log.Warn("[ExploreTool.Call] sub-agent produced empty final answer", "child_run_id", childRunID)
 		return tools.ErrorResult("sub-agent produced no final answer")
 	}
+	log.Info("[ExploreTool.Call] read-only sub-agent completed",
+		"child_run_id", childRunID, "depth", childDepth, "output_len", len(text),
+		"input_tokens", res.Usage.Input, "output_tokens", res.Usage.Output,
+		"cost_micro_usd", res.Usage.Cost.Total())
 	return tools.Result{
 		Content:  truncateRunes(text, t.maxRunes),
 		Usage:    res.Usage,
@@ -146,22 +161,33 @@ func (t *ExploreTool) Call(ctx context.Context, call core.ToolCall) tools.Result
 // 白名单是显式的：调用方必须自己决定哪些工具算「只读」。默认包含
 // read_file / grep / glob，其余需要显式追加（例如只读的 MCP 工具）。
 func ReadOnlyEngine(src *tools.Engine, extra ...string) *tools.Engine {
+	log := logx.Default()
 	allowed := map[string]bool{"read_file": true, "grep": true, "glob": true}
 	for _, name := range extra {
 		allowed[name] = true
 	}
 	dst := tools.NewEngine()
 	if src == nil {
+		log.Info("[ReadOnlyEngine] read-only engine created", "tools", 0, "source_nil", true)
 		return dst
 	}
+	registered, failed := 0, 0
 	for _, name := range src.Names() {
 		if !allowed[name] {
 			continue
 		}
 		if tool, ok := src.Lookup(name); ok {
-			_ = dst.Register(tool)
+			if err := dst.Register(tool); err != nil {
+				failed++
+				continue
+			}
+			registered++
 		}
 	}
+	if failed > 0 {
+		log.Warn("[ReadOnlyEngine] some tools failed to register", "failed", failed)
+	}
+	log.Info("[ReadOnlyEngine] read-only engine created", "tools", registered, "source_nil", false)
 	return dst
 }
 

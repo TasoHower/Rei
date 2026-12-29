@@ -13,6 +13,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/tasohower/rei/logx"
 )
 
 // 传输类型。
@@ -75,24 +77,29 @@ func (c ServerConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // LoadFile 读取单个配置文件。
 func LoadFile(path string) (Config, error) {
+	log := logx.Default()
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		log.Error("[LoadFile] mcp config read failed", "path", path, "err", err)
 		return Config{}, err
 	}
 	var cfg Config
 	if err := json.Unmarshal(raw, &cfg); err != nil {
+		log.Error("[LoadFile] mcp config parse failed", "path", path, "err", err)
 		return Config{}, fmt.Errorf("mcp: 解析 %s 失败：%w", path, err)
 	}
 	for name, srv := range cfg.Servers {
 		srv.Name = name
 		cfg.Servers[name] = srv
 	}
+	log.Info("[LoadFile] mcp config loaded", "path", path, "servers", len(cfg.Servers))
 	return cfg, nil
 }
 
 // LoadLayers 按优先级从低到高合并多份配置：同名服务器后者覆盖前者。
 // 坏文件被跳过（返回的 error 汇总了跳过的原因），避免一个坏配置拖垮全部服务器。
 func LoadLayers(paths ...string) (Config, error) {
+	log := logx.Default()
 	merged := Config{Servers: map[string]ServerConfig{}}
 	var errs []string
 	for _, path := range paths {
@@ -109,8 +116,13 @@ func LoadLayers(paths ...string) (Config, error) {
 		}
 	}
 	if len(errs) > 0 {
+		log.Warn("[LoadLayers] some mcp config files skipped",
+			"layers", len(paths), "servers", len(merged.Servers),
+			"skipped", len(errs), "errors", logx.Clip(strings.Join(errs, "; "), 300))
 		return merged, errors.New(strings.Join(errs, "; "))
 	}
+	log.Info("[LoadLayers] mcp config layers loaded",
+		"layers", len(paths), "servers", len(merged.Servers))
 	return merged, nil
 }
 

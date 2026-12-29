@@ -8,8 +8,10 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -49,35 +51,46 @@ var dangerous = []*regexp.Regexp{
 var allowedEnv = []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL"}
 
 func (t *bashTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Command string `json:"command"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[bashTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	cmd := strings.TrimSpace(args.Command)
 	if cmd == "" {
+		log.Warn("[bashTool.Call] command is empty")
 		return tools.ErrorResult("command is required")
 	}
 	for _, re := range dangerous {
 		if re.MatchString(cmd) {
+			log.Warn("[bashTool.Call] destructive command refused",
+				"pattern", re.String(), "command_len", len(cmd))
 			return tools.ErrorResult("refused: command matches destructive pattern %q; run it manually if this is really intended", re.String())
 		}
 	}
 
+	start := time.Now()
 	c := exec.CommandContext(ctx, "sh", "-c", cmd)
 	c.Dir = t.w.root
 	c.Env = isolatedEnv()
 	out, err := c.CombinedOutput()
+	durationMS := time.Since(start).Milliseconds()
 	text := string(out)
 	exit := 0
 	if err != nil {
 		if ctx.Err() != nil {
+			log.Warn("[bashTool.Call] command canceled or timed out",
+				"command_len", len(cmd), "duration_ms", durationMS, "err", ctx.Err())
 			return tools.ErrorResult("command canceled or timed out: %v", ctx.Err())
 		}
 		if ee, ok := err.(*exec.ExitError); ok {
 			exit = ee.ExitCode()
 		} else {
+			log.Warn("[bashTool.Call] command start failed",
+				"command_len", len(cmd), "err", err)
 			return tools.ErrorResult("run command: %v", err)
 		}
 	}
@@ -85,12 +98,18 @@ func (t *bashTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
 		text = fmt.Sprintf("(no output, exit %d)", exit)
 	}
 	if exit != 0 {
+		log.Warn("[bashTool.Call] command finished with non-zero exit",
+			"exit_code", exit, "command_len", len(cmd), "output_bytes", len(out),
+			"duration_ms", durationMS)
 		return tools.Result{
 			Content:  fmt.Sprintf("%s\n(exit %d)", strings.TrimRight(text, "\n"), exit),
 			IsError:  true,
 			Metadata: map[string]any{"exit_code": exit},
 		}
 	}
+	log.Info("[bashTool.Call] command finished",
+		"exit_code", exit, "command_len", len(cmd), "output_bytes", len(out),
+		"duration_ms", durationMS)
 	return tools.Result{Content: strings.TrimRight(text, "\n"), Metadata: map[string]any{"exit_code": 0}}
 }
 

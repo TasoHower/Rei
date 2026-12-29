@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/provider"
 )
 
@@ -32,6 +33,8 @@ type Config struct {
 	APIKey     string
 	HTTPClient *http.Client
 	Headers    map[string]string
+	// Logger 可选；未指定时使用进程默认 logger（默认静默）。
+	Logger logx.Logger
 }
 
 // Client 是 Responses 客户端。
@@ -40,10 +43,12 @@ type Client struct {
 	apiKey  string
 	client  *http.Client
 	headers map[string]string
+	logger  logx.Logger
 }
 
 // New 构造客户端。
 func New(cfg Config) (*Client, error) {
+	log := logx.OrDefault(cfg.Logger)
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
 		base = DefaultBaseURL
@@ -52,17 +57,24 @@ func New(cfg Config) (*Client, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 120 * time.Second}
 	}
-	return &Client{url: base + DefaultPath, apiKey: cfg.APIKey, client: client, headers: cfg.Headers}, nil
+	log.Info("[New] responses client initialized",
+		"path", DefaultPath, "has_api_key", cfg.APIKey != "", "has_custom_headers", len(cfg.Headers) > 0)
+	return &Client{url: base + DefaultPath, apiKey: cfg.APIKey, client: client, headers: cfg.Headers, logger: cfg.Logger}, nil
 }
 
 // Stream 发起一次流式请求。
 func (c *Client) Stream(ctx context.Context, req provider.Request) (provider.Stream, error) {
+	log := logx.FromContextOr(ctx, c.logger)
+	log.Debug("[Client.Stream] request starting",
+		"model", req.Model, "messages", len(req.Messages), "tools", len(req.Tools), "max_tokens", req.MaxTokens)
 	body, err := json.Marshal(buildRequest(req))
 	if err != nil {
+		log.Error("[Client.Stream] encode request failed", "err", logx.Clip(err.Error(), 200))
 		return nil, fmt.Errorf("responses: 编码请求失败：%w", err)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
+		log.Error("[Client.Stream] build request failed", "err", logx.Clip(err.Error(), 200))
 		return nil, fmt.Errorf("responses: 构造请求失败：%w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -77,19 +89,25 @@ func (c *Client) Stream(ctx context.Context, req provider.Request) (provider.Str
 	resp, err := c.client.Do(httpReq)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
+			log.Warn("[Client.Stream] request canceled", "err", ctxErr)
 			return nil, &provider.Error{Kind: provider.KindCanceled, Message: ctxErr.Error()}
 		}
+		log.Error("[Client.Stream] request failed", "err", logx.Clip(err.Error(), 200))
 		return nil, &provider.Error{Kind: provider.KindGeneric, Message: err.Error()}
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return nil, provider.ClassifyHTTPError(resp.StatusCode, string(raw))
+		pe := provider.ClassifyHTTPError(resp.StatusCode, string(raw))
+		log.Warn("[Client.Stream] upstream returned non-200",
+			"status", resp.StatusCode, "kind", string(pe.Kind), "body_bytes", len(raw))
+		return nil, pe
 	}
 
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	return &responseStream{body: resp.Body, scanner: sc, calls: map[string]*callBuilder{}}, nil
+	log.Debug("[Client.Stream] stream opened", "model", req.Model)
+	return &responseStream{body: resp.Body, scanner: sc, calls: map[string]*callBuilder{}, logger: log}, nil
 }
 
 // ---------------------------------------------------------------- 请求映射
@@ -195,6 +213,7 @@ type responseStream struct {
 	requestID string
 	finish    string
 	done      bool
+	logger    logx.Logger
 }
 
 func (s *responseStream) Recv() (provider.Chunk, error) {
@@ -332,6 +351,8 @@ func (s *responseStream) handle(event, data string) (*provider.Chunk, error) {
 		} else if probe.Error != nil && probe.Error.Message != "" {
 			msg = probe.Error.Message
 		}
+		s.logger.Warn("[responseStream.handle] upstream stream error",
+			"type", probe.Type, "message", logx.Clip(msg, 200))
 		return nil, &provider.Error{Kind: provider.KindUpstream, Message: msg}
 	}
 	return nil, nil

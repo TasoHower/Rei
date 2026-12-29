@@ -76,7 +76,7 @@ func NewManager(cfg Config, opts ...ManagerOption) *Manager {
 		cfg:      cfg,
 		timeout:  DefaultConnectTimeout,
 		cooldown: DefaultCooldown,
-		logger:   logx.OrNop(nil),
+		logger:   nil,
 		clients:  map[string]*Client{},
 		cache:    map[string][]ToolInfo{},
 		lastErr:  map[string]error{},
@@ -85,8 +85,13 @@ func NewManager(cfg Config, opts ...ManagerOption) *Manager {
 	for _, opt := range opts {
 		opt(m)
 	}
-	m.logger = logx.OrNop(m.logger)
+	m.log(context.Background()).Debug("[NewManager] mcp manager initialized",
+		"servers", len(cfg.Servers), "cooldown", m.cooldown)
 	return m
+}
+
+func (m *Manager) log(ctx context.Context) logx.Logger {
+	return logx.FromContextOr(ctx, m.logger)
 }
 
 // RegisterTools 连接所有启用的服务器，并把它们的工具注册到引擎上。
@@ -116,7 +121,7 @@ func (m *Manager) RegisterTools(ctx context.Context, eng *tools.Engine) (int, er
 		} else {
 			infos, err = client.ListTools(ctx)
 			if err != nil {
-				m.fail(name, err)
+				m.fail(ctx, name, err)
 				errs = append(errs, fmt.Sprintf("%s: %v", name, err))
 				continue
 			}
@@ -135,8 +140,12 @@ func (m *Manager) RegisterTools(ctx context.Context, eng *tools.Engine) (int, er
 	}
 
 	if len(errs) > 0 {
+		m.log(ctx).Warn("[RegisterTools] some mcp servers failed",
+			"servers", len(names), "registered", registered, "failed", len(errs))
 		return registered, errors.New("mcp: " + strings.Join(errs, "; "))
 	}
+	m.log(ctx).Info("[RegisterTools] mcp tools registered",
+		"servers", len(names), "registered", registered)
 	return registered, nil
 }
 
@@ -150,15 +159,16 @@ func (m *Manager) ensure(ctx context.Context, srv ServerConfig) (*Client, error)
 	if err, ok := m.lastErr[srv.Name]; ok && time.Since(m.lastFail[srv.Name]) < m.cooldown {
 		lastFail := m.lastFail[srv.Name]
 		m.mu.Unlock()
-		m.logger.Warn("mcp: 服务器处于失败冷却窗口，复用上次错误",
-			"server", srv.Name, "cooldown", m.cooldown, "last_fail", lastFail, "err", err)
+		m.log(ctx).Warn("[ensure] mcp server cooldown hit, reusing last error",
+			"server", srv.Name, "cooldown", m.cooldown, "last_fail", lastFail,
+			"err", logx.Clip(err.Error(), 300))
 		return nil, err
 	}
 	m.mu.Unlock()
 
 	normalized, err := srv.Normalize()
 	if err != nil {
-		m.fail(srv.Name, err)
+		m.fail(ctx, srv.Name, err)
 		return nil, err
 	}
 
@@ -167,7 +177,7 @@ func (m *Manager) ensure(ctx context.Context, srv ServerConfig) (*Client, error)
 
 	client := newClient(srv.Name, newTransport(normalized))
 	if err := client.Start(connectCtx); err != nil {
-		m.fail(srv.Name, err)
+		m.fail(ctx, srv.Name, err)
 		return nil, err
 	}
 
@@ -181,6 +191,7 @@ func (m *Manager) ensure(ctx context.Context, srv ServerConfig) (*Client, error)
 	delete(m.lastErr, srv.Name)
 	delete(m.lastFail, srv.Name)
 	m.clients[srv.Name] = client
+	m.log(ctx).Info("[ensure] mcp server connected", "server", srv.Name, "transport", normalized.Type)
 	return client, nil
 }
 
@@ -188,6 +199,7 @@ func (m *Manager) ensure(ctx context.Context, srv ServerConfig) (*Client, error)
 func (m *Manager) Reconnect(ctx context.Context, name string) (*Client, error) {
 	srv, ok := m.cfg.Servers[name]
 	if !ok {
+		m.log(ctx).Error("[Reconnect] mcp server not configured", "server", name)
 		return nil, fmt.Errorf("mcp: 未配置服务器 %q", name)
 	}
 	srv.Name = name
@@ -198,6 +210,7 @@ func (m *Manager) Reconnect(ctx context.Context, name string) (*Client, error) {
 	}
 	delete(m.cache, name)
 	m.mu.Unlock()
+	m.log(ctx).Info("[Reconnect] mcp server reset for reconnect", "server", name)
 	return m.ensure(ctx, srv)
 }
 
@@ -210,6 +223,7 @@ func (m *Manager) Reset(name string) {
 	}
 	delete(m.cache, name)
 	m.mu.Unlock()
+	logx.OrDefault(m.logger).Info("[Reset] mcp server reset", "server", name)
 }
 
 func (m *Manager) cachedTools(name string) ([]ToolInfo, bool) {
@@ -236,12 +250,13 @@ func newTransport(srv ServerConfig) Transport {
 	}
 }
 
-func (m *Manager) fail(name string, err error) {
+func (m *Manager) fail(ctx context.Context, name string, err error) {
 	m.mu.Lock()
 	m.lastErr[name] = err
 	m.lastFail[name] = time.Now()
 	m.mu.Unlock()
-	m.logger.Warn("mcp: 服务器连接或初始化失败", "server", name, "err", err)
+	m.log(ctx).Warn("[fail] mcp server connection or initialization failed",
+		"server", name, "err", logx.Clip(err.Error(), 300))
 }
 
 // Servers 返回当前已连接的服务器名。
@@ -273,7 +288,10 @@ func (m *Manager) Close() error {
 		}
 	}
 	if len(errs) > 0 {
+		logx.OrDefault(m.logger).Error("[Close] mcp manager close failed",
+			"clients", len(clients), "errors", len(errs))
 		return errors.New(strings.Join(errs, "; "))
 	}
+	logx.OrDefault(m.logger).Info("[Close] mcp manager closed", "clients", len(clients))
 	return nil
 }

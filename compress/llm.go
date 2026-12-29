@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/provider"
 )
 
@@ -55,11 +56,16 @@ var requiredSections = []string{
 
 // Compress 实现 Compressor。任何失败都原样返回错误，由调用方保留原上下文。
 func (c LLM) Compress(ctx context.Context, messages []core.Message) (Result, error) {
+	log := logx.FromContext(ctx)
 	if c.Provider == nil {
+		log.Error("[LLM.Compress] provider is not configured")
 		return Result{}, errors.New("compress: 未配置 Provider")
 	}
+	log.Debug("[LLM.Compress] compression starting",
+		"messages", len(messages), "keep_recent", c.keepRecent(), "keep_tokens", c.KeepTokens)
 	old, recent := c.split(messages)
 	if len(old) == 0 {
+		log.Debug("[LLM.Compress] no old messages to compress", "messages", len(messages))
 		return Result{Messages: append([]core.Message(nil), messages...)}, nil
 	}
 
@@ -89,29 +95,41 @@ func (c LLM) Compress(ctx context.Context, messages []core.Message) (Result, err
 			MaxTokens: maxTokens,
 		})
 		if err != nil {
+			log.Warn("[LLM.Compress] summary request failed",
+				"attempt", attempt, "err", logx.Clip(err.Error(), 200))
 			return Result{}, err
 		}
 		totalUsage.Add(res.Usage)
 
 		text := strings.TrimSpace(res.Text)
 		if text == "" {
+			log.Warn("[LLM.Compress] summary is empty", "attempt", attempt)
 			return Result{}, errors.New("compress: 摘要为空")
 		}
 		if missing := missingSections(text); len(missing) > 0 {
 			if attempt == 1 {
+				log.Warn("[LLM.Compress] summary missing sections, retrying",
+					"missing", strings.Join(missing, ", "))
 				// 质量重试：明确告诉模型缺了哪些段落。
 				input += "\n\nYour previous summary was rejected. It was missing these sections: " +
 					strings.Join(missing, ", ") + ". Rewrite the summary and include every section."
 				continue
 			}
+			log.Error("[LLM.Compress] summary invalid after retry",
+				"missing", strings.Join(missing, ", "))
 			return Result{}, fmt.Errorf("compress: 摘要缺少段落 %s", strings.Join(missing, ", "))
 		}
 
 		out := make([]core.Message, 0, len(recent)+1)
 		out = append(out, core.NewSummaryMessage("[Conversation summary]\n"+text))
 		out = append(out, recent...)
+		log.Info("[LLM.Compress] summary generated",
+			"attempts", attempt, "messages_before", len(messages), "messages_after", len(out),
+			"input_tokens", totalUsage.Input, "output_tokens", totalUsage.Output,
+			"summary_bytes", len(text))
 		return Result{Messages: out, Usage: totalUsage}, nil
 	}
+	log.Error("[LLM.Compress] summary failed after retries")
 	return Result{}, errors.New("compress: 摘要重试后仍不合格")
 }
 

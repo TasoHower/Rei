@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 )
 
 // RecentWindow 是不依赖模型的压缩器：把旧消息折叠成一份「事实清单」，
@@ -20,7 +21,10 @@ type RecentWindow struct {
 }
 
 // Compress 实现 Compressor。
-func (c RecentWindow) Compress(_ context.Context, messages []core.Message) (Result, error) {
+func (c RecentWindow) Compress(ctx context.Context, messages []core.Message) (Result, error) {
+	log := logx.FromContext(ctx)
+	log.Debug("[RecentWindow.Compress] compression starting",
+		"messages", len(messages), "keep_recent", c.recent(), "keep_tokens", c.KeepTokens)
 	var old, recent []core.Message
 	if c.KeepTokens > 0 {
 		old, recent = splitRecentTokens(messages, c.KeepTokens)
@@ -28,6 +32,7 @@ func (c RecentWindow) Compress(_ context.Context, messages []core.Message) (Resu
 		old, recent = splitRecent(messages, c.recent())
 	}
 	if len(old) == 0 {
+		log.Debug("[RecentWindow.Compress] no old messages to compress", "messages", len(messages))
 		return Result{Messages: append([]core.Message(nil), messages...)}, nil
 	}
 
@@ -68,6 +73,10 @@ func (c RecentWindow) Compress(_ context.Context, messages []core.Message) (Resu
 	out := make([]core.Message, 0, len(recent)+1)
 	out = append(out, core.NewSummaryMessage(b.String()))
 	out = append(out, recent...)
+	log.Info("[RecentWindow.Compress] context compressed",
+		"messages_before", len(messages), "messages_after", len(out),
+		"old_messages", len(old), "user_turns", userTurns, "tool_calls", toolCalls,
+		"files", len(files), "summary_bytes", b.Len())
 	return Result{Messages: out}, nil
 }
 

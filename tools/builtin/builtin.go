@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -21,18 +22,23 @@ import (
 //
 // 所有路径参数都被限制在 root 内；越界访问直接拒绝，而不是静默裁剪。
 func NewWorkspace(root string) ([]tools.Tool, error) {
+	log := logx.Default()
 	abs, err := filepath.Abs(root)
 	if err != nil {
+		log.Error("[NewWorkspace] workspace root resolve failed", "root", root, "err", err)
 		return nil, fmt.Errorf("builtin: 解析根目录失败：%w", err)
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
+		log.Error("[NewWorkspace] workspace root stat failed", "root", abs, "err", err)
 		return nil, fmt.Errorf("builtin: 工区 %s：%w", abs, err)
 	}
 	if !info.IsDir() {
+		log.Error("[NewWorkspace] workspace root is not a directory", "root", abs)
 		return nil, fmt.Errorf("builtin: 工区 %s 不是目录", abs)
 	}
 	w := &workspace{root: abs}
+	log.Info("[NewWorkspace] workspace initialized", "root", abs)
 	return []tools.Tool{
 		&readFile{w},
 		&writeFile{w},
@@ -48,15 +54,19 @@ func NewWorkspace(root string) ([]tools.Tool, error) {
 
 // RegisterWorkspace 把默认工具集注册到引擎上。
 func RegisterWorkspace(eng *tools.Engine, root string) error {
+	log := logx.Default()
 	list, err := NewWorkspace(root)
 	if err != nil {
+		log.Error("[RegisterWorkspace] workspace creation failed", "root", root, "err", err)
 		return err
 	}
 	for _, t := range list {
 		if err := eng.Register(t); err != nil {
+			log.Error("[RegisterWorkspace] tool registration failed", "root", root, "tool", t.Name(), "err", err)
 			return err
 		}
 	}
+	log.Info("[RegisterWorkspace] workspace tools registered", "root", root, "count", len(list))
 	return nil
 }
 
@@ -122,19 +132,23 @@ func (t *readFile) Parameters() json.RawMessage {
 	}, "path")
 }
 
-func (t *readFile) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *readFile) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Path string `json:"path"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[readFile.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	abs, err := t.w.resolve(args.Path)
 	if err != nil {
+		log.Warn("[readFile.Call] path resolve failed", "path", args.Path, "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
+		log.Warn("[readFile.Call] file read failed", "path", args.Path, "err", err)
 		return tools.ErrorResult("read %s: %v", args.Path, err)
 	}
 	probe := data
@@ -142,8 +156,10 @@ func (t *readFile) Call(_ context.Context, call core.ToolCall) tools.Result {
 		probe = probe[:512]
 	}
 	if strings.ContainsRune(string(probe), 0) {
+		log.Warn("[readFile.Call] binary file refused", "path", args.Path, "bytes", len(data))
 		return tools.ErrorResult("%s looks binary; refusing to inline it", args.Path)
 	}
+	log.Debug("[readFile.Call] file read", "path", args.Path, "bytes", len(data))
 	return tools.Result{Content: string(data), Metadata: map[string]any{"bytes": len(data)}}
 }
 
@@ -161,21 +177,26 @@ func (t *writeFile) Parameters() json.RawMessage {
 	}, "path", "content")
 }
 
-func (t *writeFile) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *writeFile) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[writeFile.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	abs, err := t.w.resolve(args.Path)
 	if err != nil {
+		log.Warn("[writeFile.Call] path resolve failed", "path", args.Path, "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if err := writeAtomic(abs, []byte(args.Content)); err != nil {
+		log.Warn("[writeFile.Call] file write failed", "path", args.Path, "err", err)
 		return tools.ErrorResult("write %s: %v", args.Path, err)
 	}
+	log.Info("[writeFile.Call] file written", "path", t.w.rel(abs), "bytes", len(args.Content))
 	return tools.Result{Content: fmt.Sprintf("wrote %d bytes to %s", len(args.Content), t.w.rel(abs))}
 }
 
@@ -229,35 +250,44 @@ func (t *editFile) Parameters() json.RawMessage {
 	}, "path", "old_text", "new_text")
 }
 
-func (t *editFile) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *editFile) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Path    string `json:"path"`
 		OldText string `json:"old_text"`
 		NewText string `json:"new_text"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[editFile.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if args.OldText == "" {
+		log.Warn("[editFile.Call] old_text is empty", "path", args.Path)
 		return tools.ErrorResult("old_text must not be empty")
 	}
 	abs, err := t.w.resolve(args.Path)
 	if err != nil {
+		log.Warn("[editFile.Call] path resolve failed", "path", args.Path, "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
+		log.Warn("[editFile.Call] file read failed", "path", args.Path, "err", err)
 		return tools.ErrorResult("read %s: %v", args.Path, err)
 	}
 	text := string(data)
 	count := strings.Count(text, args.OldText)
 	if count == 0 {
+		log.Warn("[editFile.Call] old_text not found", "path", args.Path)
 		return tools.ErrorResult("old_text not found in %s", args.Path)
 	}
 	updated := strings.ReplaceAll(text, args.OldText, args.NewText)
 	if err := writeAtomic(abs, []byte(updated)); err != nil {
+		log.Warn("[editFile.Call] file write failed", "path", args.Path, "err", err)
 		return tools.ErrorResult("write %s: %v", args.Path, err)
 	}
+	log.Info("[editFile.Call] file edited",
+		"path", t.w.rel(abs), "replacements", count, "bytes", len(updated))
 	return tools.Result{Content: fmt.Sprintf("replaced %d occurrence(s) in %s", count, t.w.rel(abs))}
 }
 
@@ -276,14 +306,17 @@ func (t *globTool) Parameters() json.RawMessage {
 	}, "pattern")
 }
 
-func (t *globTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *globTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Pattern string `json:"pattern"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[globTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if strings.TrimSpace(args.Pattern) == "" {
+		log.Warn("[globTool.Call] pattern is empty")
 		return tools.ErrorResult("pattern is required")
 	}
 	pattern := args.Pattern
@@ -292,6 +325,7 @@ func (t *globTool) Call(_ context.Context, call core.ToolCall) tools.Result {
 	}
 	matches, err := doublestarGlob(pattern)
 	if err != nil {
+		log.Warn("[globTool.Call] glob failed", "pattern_len", len(args.Pattern), "err", err)
 		return tools.ErrorResult("glob %s: %v", args.Pattern, err)
 	}
 	var out []string
@@ -302,8 +336,10 @@ func (t *globTool) Call(_ context.Context, call core.ToolCall) tools.Result {
 		}
 	}
 	if len(out) == 0 {
+		log.Debug("[globTool.Call] no files matched", "pattern_len", len(args.Pattern))
 		return tools.Result{Content: "no files matched " + args.Pattern}
 	}
+	log.Debug("[globTool.Call] files matched", "pattern_len", len(args.Pattern), "count", len(out))
 	return tools.Result{Content: strings.Join(out, "\n"), Metadata: map[string]any{"count": len(out)}}
 }
 
@@ -323,31 +359,38 @@ func (t *grepTool) Parameters() json.RawMessage {
 	}, "pattern")
 }
 
-func (t *grepTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *grepTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Pattern string `json:"pattern"`
 		Path    string `json:"path"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[grepTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if args.Pattern == "" {
+		log.Warn("[grepTool.Call] pattern is empty")
 		return tools.ErrorResult("pattern is required")
 	}
 	root := t.w.root
 	if args.Path != "" {
 		abs, err := t.w.resolve(args.Path)
 		if err != nil {
+			log.Warn("[grepTool.Call] path resolve failed", "path", args.Path, "err", err)
 			return tools.ErrorResult("%v", err)
 		}
 		root = abs
 	}
 	out, err := grepFiles(root, args.Pattern)
 	if err != nil {
+		log.Warn("[grepTool.Call] grep failed", "pattern_len", len(args.Pattern), "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if len(out) == 0 {
+		log.Debug("[grepTool.Call] no matches", "pattern_len", len(args.Pattern))
 		return tools.Result{Content: "no matches"}
 	}
+	log.Debug("[grepTool.Call] matches found", "pattern_len", len(args.Pattern), "matches", len(out))
 	return tools.Result{Content: strings.Join(out, "\n"), Metadata: map[string]any{"matches": len(out)}}
 }

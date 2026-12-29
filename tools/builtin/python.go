@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -30,35 +32,47 @@ func (t *runPythonTool) Parameters() json.RawMessage {
 }
 
 func (t *runPythonTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Code string `json:"code"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[runPythonTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
 	if strings.TrimSpace(args.Code) == "" {
+		log.Warn("[runPythonTool.Call] code is empty")
 		return tools.ErrorResult("code is required")
 	}
 
+	start := time.Now()
 	c := exec.CommandContext(ctx, "python3", "-c", args.Code)
 	c.Dir = t.w.root
 	c.Env = isolatedEnv()
 	out, err := c.CombinedOutput()
+	durationMS := time.Since(start).Milliseconds()
 	text := strings.TrimRight(string(out), "\n")
 	if err != nil {
 		if ctx.Err() != nil {
+			log.Warn("[runPythonTool.Call] python canceled or timed out",
+				"code_len", len(args.Code), "duration_ms", durationMS, "err", ctx.Err())
 			return tools.ErrorResult("python canceled or timed out: %v", ctx.Err())
 		}
 		if errors.Is(err, exec.ErrNotFound) {
+			log.Warn("[runPythonTool.Call] python3 not installed")
 			return tools.ErrorResult("python3 is not installed on this host")
 		}
 		if text == "" {
 			text = err.Error()
 		}
+		log.Warn("[runPythonTool.Call] python failed",
+			"code_len", len(args.Code), "output_bytes", len(out), "duration_ms", durationMS)
 		return tools.Result{Content: text + "\n(exit non-zero)", IsError: true}
 	}
 	if text == "" {
 		text = "(no output)"
 	}
+	log.Info("[runPythonTool.Call] python finished",
+		"code_len", len(args.Code), "output_bytes", len(out), "duration_ms", durationMS)
 	return tools.Result{Content: text}
 }

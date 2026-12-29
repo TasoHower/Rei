@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/tasohower/rei/core"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -45,7 +46,9 @@ func NewRegistry() *Registry { return &Registry{skills: map[string]Skill{}} }
 
 // LoadDirs 扫描多个目录（后者覆盖同名技能）。
 func LoadDirs(dirs ...string) (*Registry, error) {
+	log := logx.Default()
 	r := NewRegistry()
+	loaded, skipped := 0, 0
 	for _, dir := range dirs {
 		if strings.TrimSpace(dir) == "" {
 			continue
@@ -55,6 +58,7 @@ func LoadDirs(dirs ...string) (*Registry, error) {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
+			log.Error("[LoadDirs] read skills directory failed", "dir", dir, "err", err)
 			return nil, err
 		}
 		for _, entry := range entries {
@@ -64,16 +68,26 @@ func LoadDirs(dirs ...string) (*Registry, error) {
 			path := filepath.Join(dir, entry.Name(), "SKILL.md")
 			raw, err := os.ReadFile(path)
 			if err != nil {
+				skipped++
 				continue
 			}
 			skill, err := Parse(entry.Name(), string(raw))
 			if err != nil {
+				skipped++
 				continue
 			}
 			skill.Path = path
-			_ = r.Register(skill)
+			if err := r.register(skill, false); err != nil {
+				skipped++
+				continue
+			}
+			loaded++
 		}
 	}
+	if skipped > 0 {
+		log.Warn("[LoadDirs] some skill files skipped", "skipped", skipped)
+	}
+	log.Info("[LoadDirs] skills loaded", "dirs", len(dirs), "loaded", loaded, "skipped", skipped)
 	return r, nil
 }
 
@@ -132,12 +146,21 @@ func Parse(dirName, raw string) (Skill, error) {
 
 // Register 注册技能（同名覆盖）。
 func (r *Registry) Register(s Skill) error {
+	return r.register(s, true)
+}
+
+func (r *Registry) register(s Skill, logInfo bool) error {
 	if strings.TrimSpace(s.Name) == "" {
+		logx.Default().Warn("[Register] rejected skill without name")
 		return errors.New("skills: 技能缺少名称")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.skills[s.Name] = s
+	if logInfo {
+		logx.Default().Info("[Register] skill registered",
+			"skill", s.Name, "body_bytes", len(s.Body))
+	}
 	return nil
 }
 
@@ -192,21 +215,26 @@ func (t *loadTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)
 }
 
-func (t *loadTool) Call(_ context.Context, call core.ToolCall) tools.Result {
+func (t *loadTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
+		log.Warn("[loadTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("invalid arguments: %v", err)
 	}
+	log.Debug("[loadTool.Call] loading skill", "skill", args.Name)
 	skill, ok := t.reg.Get(args.Name)
 	if !ok {
+		log.Warn("[loadTool.Call] unknown skill", "skill", args.Name)
 		var names []string
 		for _, s := range t.reg.List() {
 			names = append(names, s.Name)
 		}
 		return tools.ErrorResult("unknown skill %q; available: %s", args.Name, strings.Join(names, ", "))
 	}
+	log.Info("[loadTool.Call] skill loaded", "skill", skill.Name, "body_bytes", len(skill.Body))
 	return tools.Result{Content: skill.Body, Metadata: map[string]any{"skill": skill.Name}}
 }
 

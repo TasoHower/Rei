@@ -330,7 +330,7 @@ func TestMCPFailureAndCooldownAreLogged(t *testing.T) {
 	if _, err := mgr.RegisterTools(context.Background(), eng); err == nil {
 		t.Fatal("不可达服务器应报错")
 	}
-	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "server=dead") || !strings.Contains(out, "连接") {
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "server=dead") || !strings.Contains(out, "connection") {
 		t.Fatalf("连接失败应写 Warn 日志：%q", out)
 	}
 
@@ -338,7 +338,7 @@ func TestMCPFailureAndCooldownAreLogged(t *testing.T) {
 	if _, err := mgr.RegisterTools(context.Background(), eng); err == nil {
 		t.Fatal("冷却期内第二次也应报错")
 	}
-	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "server=dead") || !strings.Contains(out, "冷却") {
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "server=dead") || !strings.Contains(out, "cooldown") {
 		t.Fatalf("冷却命中应写 Warn 日志：%q", out)
 	}
 }

@@ -143,14 +143,24 @@ func New(id string, loop *agents.AgentLoop, opts ...Option) (*Session, error) {
 		todos:  cfg.todos,
 		cfg:    cfg,
 		approv: newApprovalQueue(cfg.approvalTimeout),
-		logger: logx.OrNop(cfg.logger),
+		logger: cfg.logger,
+	}
+	s.approv.logger = cfg.logger
+	if s.todos != nil && cfg.logger != nil {
+		s.todos.SetLogger(cfg.logger)
 	}
 	if err := s.restore(context.Background()); err != nil {
 		return nil, err
 	}
 	if cfg.tasks != nil {
+		if cfg.logger != nil {
+			cfg.tasks.SetLogger(cfg.logger)
+		}
 		cfg.tasks.OnDone(s.deliverTaskResult)
 	}
+	logx.OrDefault(s.logger).Info("[New] session initialized",
+		"session", id, "has_store", cfg.store != nil, "max_queue", cfg.maxQueue,
+		"human_approval", cfg.humanApproval, "has_tasks", cfg.tasks != nil)
 	return s, nil
 }
 
@@ -159,14 +169,19 @@ func (s *Session) restore(ctx context.Context) error {
 	if s.store == nil {
 		return nil
 	}
+	log := logx.FromContextOr(ctx, s.logger)
 	snap, err := s.store.Load(ctx, s.id)
 	if err != nil {
+		log.Error("[restore] session snapshot load failed",
+			"session", s.id, "err", logx.Clip(err.Error(), 300))
 		return fmt.Errorf("session: 恢复 %s 失败：%w", s.id, err)
 	}
 	if len(snap.Messages) == 0 {
 		return nil
 	}
 	if err := core.ValidateConversation(snap.Messages); err != nil {
+		log.Error("[restore] session snapshot history invalid",
+			"session", s.id, "messages", len(snap.Messages), "err", logx.Clip(err.Error(), 300))
 		return fmt.Errorf("session: 快照历史非法：%w", err)
 	}
 	s.history = snap.Messages
@@ -175,6 +190,8 @@ func (s *Session) restore(ctx context.Context) error {
 	if s.todos != nil && len(snap.Todos) > 0 {
 		s.todos.Restore(snap.Todos)
 	}
+	log.Info("[restore] session snapshot restored",
+		"session", s.id, "messages", len(snap.Messages), "revision", snap.Revision)
 	return nil
 }
 
@@ -192,12 +209,17 @@ func (s *Session) Ask(ctx context.Context, msg core.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
+		logx.FromContextOr(ctx, s.logger).Warn("[Ask] rejected: session closed", "session", s.id)
 		return ErrClosed
 	}
 	if len(s.inbox) >= s.cfg.maxQueue {
+		logx.FromContextOr(ctx, s.logger).Warn("[Ask] rejected: input queue full",
+			"session", s.id, "max_queue", s.cfg.maxQueue)
 		return ErrQueueFull
 	}
 	s.inbox = append(s.inbox, msg)
+	logx.FromContextOr(ctx, s.logger).Debug("[Ask] message queued",
+		"session", s.id, "role", msg.Role, "blocks", len(msg.Content), "queue", len(s.inbox))
 	return nil
 }
 
@@ -242,6 +264,7 @@ func (s *Session) Run(ctx context.Context, handler events.EventHandler) error {
 	baseUsage := s.usage
 
 	runCtx, cancel := context.WithCancel(ctx)
+	runCtx = logx.WithContext(runCtx, logx.FromContextOr(ctx, s.logger))
 	s.runCancel = cancel
 	s.mu.Unlock()
 
@@ -254,6 +277,9 @@ func (s *Session) Run(ctx context.Context, handler events.EventHandler) error {
 	}()
 
 	runID := fmt.Sprintf("%s-%d", s.id, time.Now().UnixNano())
+	log := logx.FromContextOr(runCtx, s.logger)
+	log.Debug("[Run] run starting", "session", s.id, "run", runID,
+		"inputs", len(batch), "history", len(base))
 	events.Emit(runCtx, handler, &events.UserInputsConsumed{
 		Base:  events.Base{RunID: runID, Time: time.Now()},
 		Count: len(batch),
@@ -289,6 +315,8 @@ func (s *Session) Run(ctx context.Context, handler events.EventHandler) error {
 		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
 			err = ErrAborted
 		}
+		log.Error("[Run] run failed",
+			"session", s.id, "run", runID, "err", logx.Clip(err.Error(), 300))
 		events.Emit(ctx, handler, &events.SessionRunError{
 			Base:    events.Base{RunID: runID, Time: time.Now()},
 			Message: err.Error(),
@@ -301,6 +329,11 @@ func (s *Session) Run(ctx context.Context, handler events.EventHandler) error {
 		s.usage.Add(res.Usage)
 		s.mu.Unlock()
 		s.persist(ctx, handler, runID)
+		log.Info("[Run] run finished", "session", s.id, "run", runID,
+			"finish_reason", res.FinishReason, "iterations", res.Iterations,
+			"messages", len(res.Messages), "input_tokens", res.Usage.Input,
+			"output_tokens", res.Usage.Output, "cost_micro_usd", res.Usage.Cost.Total(),
+			"duration_ms", res.Duration.Milliseconds())
 	}
 	return err
 }
@@ -324,9 +357,11 @@ func (s *Session) Abort() error {
 	running := s.running
 	s.mu.Unlock()
 	if !running || cancel == nil {
+		logx.OrDefault(s.logger).Warn("[Abort] rejected: no running run", "session", s.id)
 		return ErrNoRunning
 	}
 	cancel()
+	logx.OrDefault(s.logger).Info("[Abort] run canceled", "session", s.id)
 	return nil
 }
 
@@ -352,13 +387,15 @@ func (s *Session) persist(ctx context.Context, handler events.EventHandler, runI
 			Base:    events.Base{RunID: runID, Time: time.Now()},
 			Message: err.Error(),
 		})
-		s.logger.Error("session: 持久化检查点失败",
-			"session", s.id, "run", runID, "revision", snap.Revision, "err", err)
+		logx.FromContextOr(ctx, s.logger).Error("[persist] checkpoint save failed",
+			"session", s.id, "run", runID, "revision", snap.Revision, "err", logx.Clip(err.Error(), 300))
 		return
 	}
 	s.mu.Lock()
 	s.revision = snap.Revision
 	s.mu.Unlock()
+	logx.FromContextOr(ctx, s.logger).Info("[persist] checkpoint saved",
+		"session", s.id, "run", runID, "revision", snap.Revision, "messages", len(snap.Messages))
 }
 
 // deliverTaskResult 把后台任务终态回填成一条 task_result 消息。
@@ -378,7 +415,7 @@ func (s *Session) deliverTaskResult(end events.TaskEnd) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		s.logger.Warn("session: 会话已关闭，后台任务结果未投递",
+		logx.OrDefault(s.logger).Warn("[deliverTaskResult] background task result dropped: session closed",
 			"session", s.id, "task", end.TaskID, "status", end.Status)
 		return
 	}
@@ -391,12 +428,15 @@ func (s *Session) deliverTaskResult(end events.TaskEnd) {
 	// 任务自身花掉的用量并入会话账本，否则预算护栏会被绕过。
 	s.usage.Add(end.Usage)
 	handler := s.lastHandler
+	queueLen := len(s.inbox)
 	s.mu.Unlock()
 
 	if evicted {
-		s.logger.Warn("session: 输入队列已满，丢弃最旧输入以接收后台任务结果",
+		logx.OrDefault(s.logger).Warn("[deliverTaskResult] inbox full, dropped oldest input",
 			"session", s.id, "task", end.TaskID, "max_queue", s.cfg.maxQueue)
 	}
+	logx.OrDefault(s.logger).Debug("[deliverTaskResult] background task result queued",
+		"session", s.id, "task", end.TaskID, "status", end.Status, "queue", queueLen)
 
 	events.Emit(context.Background(), handler, &events.TaskResultDelivered{
 		Base:   events.Base{RunID: end.RunID, ParentRunID: end.ParentRunID, Time: time.Now()},
@@ -461,6 +501,8 @@ func (s *Session) Shutdown(ctx context.Context, handler events.EventHandler) err
 	s.closed = true
 	cancel := s.runCancel
 	s.mu.Unlock()
+	log := logx.FromContextOr(ctx, s.logger)
+	log.Info("[Shutdown] session shutdown starting", "session", s.id)
 
 	s.approv.close()
 	if cancel != nil {
@@ -479,12 +521,14 @@ func (s *Session) Shutdown(ctx context.Context, handler events.EventHandler) err
 		}
 		select {
 		case <-ctx.Done():
+			log.Warn("[Shutdown] session shutdown timed out", "session", s.id, "err", ctx.Err())
 			events.Emit(ctx, handler, &events.SessionClosed{Base: events.Base{Time: time.Now()}, Reason: "shutdown_timeout"})
 			return ctx.Err()
 		case <-ticker.C:
 		}
 	}
 
+	log.Info("[Shutdown] session shutdown complete", "session", s.id)
 	events.Emit(ctx, handler, &events.SessionClosed{Base: events.Base{Time: time.Now()}, Reason: "shutdown"})
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/tasohower/rei/compress"
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/provider"
 	"github.com/tasohower/rei/tools"
 )
@@ -58,6 +59,8 @@ type AgentLoop struct {
 
 	// pricing 可选：配置后每轮调用都会折算 µUSD 成本，预算护栏才真正生效。
 	pricing *core.Pricing
+
+	logger logx.Logger
 }
 
 // Option 配置 AgentLoop。
@@ -163,9 +166,15 @@ func WithStallTimeout(d time.Duration) Option {
 	}
 }
 
+// WithLogger 注入结构化日志；未注入时使用进程默认 logger（默认静默）。
+func WithLogger(logger logx.Logger) Option {
+	return func(l *AgentLoop) { l.logger = logger }
+}
+
 // NewAgentLoop 构造引擎。
 func NewAgentLoop(p provider.Provider, opts ...Option) (*AgentLoop, error) {
 	if p == nil {
+		logx.Default().Error("[NewAgentLoop] provider is nil")
 		return nil, errors.New("agents: Provider 不能为空")
 	}
 	l := &AgentLoop{
@@ -192,8 +201,14 @@ func NewAgentLoop(p provider.Provider, opts ...Option) (*AgentLoop, error) {
 	}
 	l.system = buildSystemPrompt(strings.Join(parts, "\n\n"))
 	if strings.TrimSpace(l.model) == "" {
+		logx.OrDefault(l.logger).Error("[NewAgentLoop] model is empty")
 		return nil, errors.New("agents: 必须通过 WithModel 指定模型")
 	}
+	logx.OrDefault(l.logger).Info("[NewAgentLoop] agent loop initialized",
+		"model", l.model, "max_tokens", l.maxToken, "max_iterations", l.maxIterations,
+		"max_continuations", l.maxContinuations, "read_only", l.readOnly,
+		"has_tools", l.engine != nil, "has_compressor", l.compressor != nil,
+		"has_instructions", strings.TrimSpace(l.instructions) != "")
 	return l, nil
 }
 
@@ -255,6 +270,12 @@ func (l *AgentLoop) RunStream(ctx context.Context, req RunRequest, handler event
 	if runID == "" {
 		runID = fmt.Sprintf("run-%d", start.UnixNano())
 	}
+	if l.logger != nil {
+		ctx = logx.WithContext(ctx, logx.FromContextOr(ctx, l.logger))
+	}
+	log := logx.FromContext(ctx)
+	log.Debug("[RunStream] run starting",
+		"run", runID, "session", req.SessionID, "messages", len(msgs), "depth", req.Depth)
 
 	approver := l.approver
 	if req.Approver != nil {
@@ -312,6 +333,8 @@ func (l *AgentLoop) RunStream(ctx context.Context, req RunRequest, handler event
 	lastSig := ""
 	repeatStreak := 0
 	repeatNudged := false
+	steeringCount := 0
+	nudgeCount := 0
 
 loop:
 	for iter := 1; iter <= l.maxIterations; iter++ {
@@ -393,6 +416,7 @@ loop:
 			for _, m := range req.Steering() {
 				if m.Role == core.User && len(m.Content) > 0 {
 					msgs = append(msgs, m)
+					steeringCount++
 				}
 			}
 		}
@@ -407,10 +431,12 @@ loop:
 		}
 		if repeatStreak >= 2 && !repeatNudged {
 			repeatNudged = true
+			nudgeCount++
 			events.Emit(ctx, handler, &events.GoalAlignmentReminder{Base: nextBase(), Iteration: iter})
 			msgs = append(msgs, core.NewUserTextMessage(
 				"You are repeating the same tool calls with identical arguments. Re-read the last result: if it will not change, change your approach instead of retrying."))
 		} else if l.goalReminderEvery > 0 && iter%l.goalReminderEvery == 0 {
+			nudgeCount++
 			events.Emit(ctx, handler, &events.GoalAlignmentReminder{Base: nextBase(), Iteration: iter})
 		}
 
@@ -424,6 +450,21 @@ loop:
 	res.FinishReason = finish
 	res.Messages = msgs
 	res.Duration = time.Since(start)
+
+	if runErr != nil {
+		log.Error("[RunStream] run failed",
+			"run", runID, "session", req.SessionID, "finish_reason", finish,
+			"iterations", res.Iterations, "duration_ms", res.Duration.Milliseconds(),
+			"err", logx.Clip(runErr.Error(), 300))
+	} else {
+		log.Info("[RunStream] run finished",
+			"run", runID, "session", req.SessionID, "finish_reason", finish,
+			"iterations", res.Iterations, "messages", len(msgs),
+			"input_tokens", res.Usage.Input, "output_tokens", res.Usage.Output,
+			"cost_micro_usd", res.Usage.Cost.Total(), "duration_ms", res.Duration.Milliseconds(),
+			"continuations", continuations, "context_retries", ctxRetried,
+			"steering", steeringCount, "repeat_nudges", nudgeCount)
+	}
 
 	events.Emit(ctx, handler, &events.AgentEnd{
 		Base:         nextBase(),
@@ -467,10 +508,14 @@ func (l *AgentLoop) compressNow(ctx context.Context, msgs []core.Message, res *R
 	if l.compressor == nil {
 		return msgs, false
 	}
+	log := logx.FromContext(ctx)
+	log.Info("[compressNow] context compression triggered", "reason", reason, "messages", len(msgs))
 	events.Emit(ctx, handler, &events.CompressStart{Base: nextBase(), MessageCount: len(msgs), Reason: reason})
 
 	compressed, err := l.compressor.Compress(ctx, msgs)
 	if err != nil {
+		log.Warn("[compressNow] context compression failed, keeping original context",
+			"reason", reason, "messages", len(msgs), "err", logx.Clip(err.Error(), 200))
 		events.Emit(ctx, handler, &events.CompressEnd{
 			Base:           nextBase(),
 			MessagesBefore: len(msgs),
@@ -488,8 +533,12 @@ func (l *AgentLoop) compressNow(ctx context.Context, msgs []core.Message, res *R
 	})
 	if err := core.ValidateConversation(compressed.Messages); err != nil {
 		// 压缩产物破坏了「调用-回执」配对时，宁可保留原上下文。
+		log.Warn("[compressNow] compressed context invalid, keeping original context",
+			"reason", reason, "err", logx.Clip(err.Error(), 200))
 		return msgs, false
 	}
+	log.Info("[compressNow] context compressed",
+		"reason", reason, "messages_before", len(msgs), "messages_after", len(compressed.Messages))
 	return compressed.Messages, true
 }
 
@@ -513,12 +562,16 @@ func (l *AgentLoop) executeTools(ctx context.Context, calls []core.ToolCall, han
 	out := make([]toolOutcome, len(calls))
 	approved := make([]core.ToolCall, 0, len(calls))
 	approvedIdx := make([]int, 0, len(calls))
+	readOnlyBlocked := 0
+	approvalRequested := 0
+	approvalDenied := 0
 
 	for i, call := range calls {
 		events.Emit(ctx, handler, &events.ToolRunStart{Base: nextBase(), CallID: call.ID, Name: call.Name, Arguments: call.Arguments})
 
 		readOnly := l.toolReadOnly(call.Name)
 		if l.readOnly && !readOnly {
+			readOnlyBlocked++
 			out[i] = toolOutcome{Call: call, Result: tools.ErrorResult(
 				"read-only mode: tool %q is not allowed in this run", call.Name)}
 			continue
@@ -530,6 +583,7 @@ func (l *AgentLoop) executeTools(ctx context.Context, calls []core.ToolCall, han
 			approvedIdx = append(approvedIdx, i)
 			continue
 		}
+		approvalRequested++
 
 		events.Emit(ctx, handler, &events.ToolApprovalRequested{
 			Base: nextBase(), CallID: call.ID, Name: call.Name, Arguments: call.Arguments,
@@ -546,6 +600,7 @@ func (l *AgentLoop) executeTools(ctx context.Context, calls []core.ToolCall, han
 			Base: nextBase(), CallID: call.ID, Approved: approvedFlag, Reason: reason,
 		})
 		if !approvedFlag {
+			approvalDenied++
 			msg := "User denied this tool call"
 			if reason != "" {
 				msg += ": " + reason
@@ -583,6 +638,30 @@ func (l *AgentLoop) executeTools(ctx context.Context, calls []core.ToolCall, han
 			Usage:      out[i].Result.Usage,
 			DurationMS: 0,
 		})
+	}
+
+	log := logx.FromContext(ctx)
+	errorCount := 0
+	for i := range out {
+		if out[i].Result.IsError {
+			errorCount++
+		}
+	}
+	log.Debug("[executeTools] tool batch finished",
+		"calls", len(calls), "approved", len(approved),
+		"read_only_blocked", readOnlyBlocked, "approval_requests", approvalRequested,
+		"approval_denied", approvalDenied, "errors", errorCount)
+	if readOnlyBlocked > 0 {
+		log.Info("[executeTools] read-only mode blocked tool calls", "blocked", readOnlyBlocked)
+	}
+	if approvalDenied > 0 {
+		log.Info("[executeTools] tool approvals denied", "denied", approvalDenied)
+	}
+	if len(approved) > 0 && l.engine == nil {
+		log.Warn("[executeTools] no tool engine attached", "calls", len(approved))
+	}
+	if errorCount > 0 {
+		log.Warn("[executeTools] some tool calls failed", "calls", len(calls), "errors", errorCount)
 	}
 	return out
 }

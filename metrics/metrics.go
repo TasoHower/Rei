@@ -13,6 +13,7 @@ import (
 
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 )
 
 // Record 是一次模型调用。
@@ -55,20 +56,40 @@ type Store struct {
 	mu      sync.Mutex
 	path    string
 	records []Record
+	logger  logx.Logger
+}
+
+// StoreOption 配置账本。
+type StoreOption func(*Store)
+
+// WithLogger 注入结构化日志；未注入时使用进程默认 logger（默认静默）。
+func WithLogger(l logx.Logger) StoreOption {
+	return func(s *Store) { s.logger = l }
 }
 
 // NewStore 创建账本；path 非空时每次 Record 追加一行（0600）。
-func NewStore(path string) (*Store, error) {
+func NewStore(path string, opts ...StoreOption) (*Store, error) {
+	s := &Store{path: path}
+	for _, opt := range opts {
+		opt(s)
+	}
+	log := logx.OrDefault(s.logger)
 	if path != "" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			log.Error("[NewStore] metrics directory create failed", "path", path, "err", err)
 			return nil, err
 		}
 	}
-	return &Store{path: path}, nil
+	log.Info("[NewStore] metrics store initialized", "path", path, "persistent", path != "")
+	return s, nil
 }
 
 // Record 追加一条记录。
 func (s *Store) Record(r Record) error {
+	return s.record(r, logx.OrDefault(s.logger))
+}
+
+func (s *Store) record(r Record, log logx.Logger) error {
 	if r.Time.IsZero() {
 		r.Time = time.Now()
 	}
@@ -78,18 +99,28 @@ func (s *Store) Record(r Record) error {
 	s.mu.Unlock()
 
 	if path == "" {
+		log.Debug("[Record] metrics record kept in memory",
+			"session", r.SessionID, "run", r.RunID, "kind", r.Kind, "cost_micro_usd", r.CostMicro)
 		return nil
 	}
 	raw, err := json.Marshal(r)
 	if err != nil {
+		log.Error("[Record] metrics record encode failed", "session", r.SessionID, "err", err)
 		return err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
+		log.Error("[Record] metrics file open failed", "path", path, "err", err)
 		return err
 	}
 	defer func() { _ = f.Close() }()
 	_, err = f.Write(append(raw, '\n'))
+	if err != nil {
+		log.Error("[Record] metrics file write failed", "path", path, "err", err)
+		return err
+	}
+	log.Debug("[Record] metrics record persisted",
+		"path", path, "session", r.SessionID, "run", r.RunID, "kind", r.Kind, "cost_micro_usd", r.CostMicro)
 	return err
 }
 
@@ -121,25 +152,34 @@ type Recorder struct {
 }
 
 // Handle 实现 events.EventHandler：只关心 LLMEnd 与压缩用量，其它事件忽略。
-func (r *Recorder) Handle(_ context.Context, e events.Event) {
+func (r *Recorder) Handle(ctx context.Context, e events.Event) {
 	if r == nil || r.Store == nil {
 		return
 	}
+	log := logx.FromContextOr(ctx, r.Store.logger)
 	switch ev := e.(type) {
 	case *events.LLMEnd:
-		_ = r.Store.Record(Record{
+		err := r.Store.record(Record{
 			Time: ev.Time, SessionID: r.SessionID, RunID: ev.RunID,
 			RequestID: ev.RequestID, Model: ev.Model,
 			Input: ev.Usage.Input, CachedInput: ev.Usage.CachedInput,
 			Output: ev.Usage.Output, Reasoning: ev.Usage.Reasoning,
 			CostMicro: ev.Usage.Cost.Total(), Kind: "llm",
-		})
+		}, log)
+		if err != nil {
+			log.Warn("[Recorder.Handle] llm metrics record failed",
+				"session", r.SessionID, "run", ev.RunID, "err", err)
+		}
 	case *events.CompressEnd:
-		_ = r.Store.Record(Record{
+		err := r.Store.record(Record{
 			Time: ev.Time, SessionID: r.SessionID, RunID: ev.RunID,
 			Input: ev.Usage.Input, Output: ev.Usage.Output,
 			CostMicro: ev.Usage.Cost.Total(), Kind: "compress",
-		})
+		}, log)
+		if err != nil {
+			log.Warn("[Recorder.Handle] compress metrics record failed",
+				"session", r.SessionID, "run", ev.RunID, "err", err)
+		}
 	}
 }
 

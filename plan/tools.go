@@ -8,6 +8,7 @@ import (
 
 	"github.com/tasohower/rei/core"
 	"github.com/tasohower/rei/events"
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -43,13 +44,16 @@ func (t *submitTool) Parameters() json.RawMessage {
 }
 
 func (t *submitTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Plan  string `json:"plan"`
 		Steps []Step `json:"steps"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[submitTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
+	log.Debug("[submitTool.Call] submitting plan", "steps", len(args.Steps), "plan_len", len(args.Plan))
 	submitted, err := t.store.Submit(ctx, args.Plan, args.Steps)
 	if err != nil {
 		return tools.ErrorResult("%v", err)
@@ -92,14 +96,17 @@ func (t *updateTool) Parameters() json.RawMessage {
 }
 
 func (t *updateTool) Call(ctx context.Context, call core.ToolCall) tools.Result {
+	log := logx.FromContext(ctx)
 	var args struct {
 		Step   int    `json:"step"`
 		Status string `json:"status"`
 		Note   string `json:"note"`
 	}
 	if err := decode(call, &args); err != nil {
+		log.Warn("[updateTool.Call] invalid arguments", "err", err)
 		return tools.ErrorResult("%v", err)
 	}
+	log.Debug("[updateTool.Call] updating plan step", "step", args.Step, "status", args.Status)
 
 	var (
 		updated Plan
