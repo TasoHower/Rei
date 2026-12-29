@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tasohower/rei/logx"
 	"github.com/tasohower/rei/tools"
 )
 
@@ -24,6 +25,7 @@ type Manager struct {
 	timeout     time.Duration
 	callTimeout time.Duration
 	cooldown    time.Duration
+	logger      logx.Logger
 
 	mu       sync.Mutex
 	clients  map[string]*Client
@@ -62,12 +64,19 @@ func WithCooldown(d time.Duration) ManagerOption {
 	}
 }
 
+// WithLogger 注入结构化日志；未注入或传入 nil 时默认丢弃输出。
+// *slog.Logger 满足 logx.Logger。
+func WithLogger(l logx.Logger) ManagerOption {
+	return func(m *Manager) { m.logger = l }
+}
+
 // NewManager 构造管理器。
 func NewManager(cfg Config, opts ...ManagerOption) *Manager {
 	m := &Manager{
 		cfg:      cfg,
 		timeout:  DefaultConnectTimeout,
 		cooldown: DefaultCooldown,
+		logger:   logx.OrNop(nil),
 		clients:  map[string]*Client{},
 		cache:    map[string][]ToolInfo{},
 		lastErr:  map[string]error{},
@@ -76,6 +85,7 @@ func NewManager(cfg Config, opts ...ManagerOption) *Manager {
 	for _, opt := range opts {
 		opt(m)
 	}
+	m.logger = logx.OrNop(m.logger)
 	return m
 }
 
@@ -91,6 +101,7 @@ func (m *Manager) RegisterTools(ctx context.Context, eng *tools.Engine) (int, er
 
 	for _, name := range names {
 		srv := m.cfg.Servers[name]
+		srv.Name = name
 		if !srv.IsEnabled() {
 			continue
 		}
@@ -137,7 +148,10 @@ func (m *Manager) ensure(ctx context.Context, srv ServerConfig) (*Client, error)
 		return client, nil
 	}
 	if err, ok := m.lastErr[srv.Name]; ok && time.Since(m.lastFail[srv.Name]) < m.cooldown {
+		lastFail := m.lastFail[srv.Name]
 		m.mu.Unlock()
+		m.logger.Warn("mcp: 服务器处于失败冷却窗口，复用上次错误",
+			"server", srv.Name, "cooldown", m.cooldown, "last_fail", lastFail, "err", err)
 		return nil, err
 	}
 	m.mu.Unlock()
@@ -176,6 +190,7 @@ func (m *Manager) Reconnect(ctx context.Context, name string) (*Client, error) {
 	if !ok {
 		return nil, fmt.Errorf("mcp: 未配置服务器 %q", name)
 	}
+	srv.Name = name
 	m.mu.Lock()
 	if old, ok := m.clients[name]; ok {
 		_ = old.Close()
@@ -223,9 +238,10 @@ func newTransport(srv ServerConfig) Transport {
 
 func (m *Manager) fail(name string, err error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.lastErr[name] = err
 	m.lastFail[name] = time.Now()
+	m.mu.Unlock()
+	m.logger.Warn("mcp: 服务器连接或初始化失败", "server", name, "err", err)
 }
 
 // Servers 返回当前已连接的服务器名。

@@ -12,7 +12,7 @@
 | 编号 | 优先级 | 状态 | 任务 | 现状与证据 | 验收标准 |
 |---|---|---|---|---|---|
 | R-1 | P0 | done | 截断终态必须与自然结束区分 | `finish=length` 且续写用尽时落到 `core.FinishStop`（`agents/loop.go:367-374`）；`core/usage.go:42-46` 也没有 length / truncated 取值 | 新增 `core.FinishTruncated`；`WithMaxContinuations(0)` + length 必须报 truncated；默认续写耗尽后仍为 length 也报 truncated |
-| R-2 | P0 | pending | 补一组最小日志（默认静默） | 全仓零日志（无 logger 包、无 `log` 引用）；后台任务投递（`session/session.go:356`）、MCP 失败冷却（`mcp/manager.go:132-140`）、持久化失败（`session/session.go:324-341`）只有事件 | 可选注入 `*slog.Logger`（默认 discard）；上述三处兜底路径各有一条 Warn/Error；未注入时零输出、现有测试不变 |
+| R-2 | P0 | done | 补一组最小日志（默认静默） | 全仓零日志（无 logger 包、无 `log` 引用）；后台任务投递（`session/session.go:356`）、MCP 失败冷却（`mcp/manager.go:132-140`）、持久化失败（`session/session.go:324-341`）只有事件 | 可选注入 `*slog.Logger`（默认 discard）；上述三处兜底路径各有一条 Warn/Error；未注入时零输出、现有测试不变 |
 | R-3 | P1 | pending | 非流式降级路径 | AgentLoop 只走 `provider.Stream`（`agents/stream.go:30`）；`provider.Complete`（`provider/openai.go:383`）仅服务压缩，不支持 SSE 的网关无法接入 | 新增 `agents.WithNonStreaming()`（或在 Provider 上加可选 `Completer`）；除正文聚合为单帧外，事件序列与流式一致 |
 | R-4 | P1 | pending | 轮次聚合对象 | `Session.Run` 只返回 error（`session/session.go:211`），`RunResult` 不外露；宿主（尤其 Web）需自行从事件拼本轮消息与摘要位置 | 一次含 2 个工具调用的运行可拿到 `[user, assistant(tool_calls), tool, tool, assistant]` 与摘要索引（无压缩为 -1），顺序满足 OpenAI 回放要求 |
 | R-5 | P1 | pending | 用户命令阶段 | 仓内没有 Command 概念，用户侧指令只能靠宿主改状态或塞 user 消息 | `session.Command` 接口 + `WithCommands()`，在 `RunStream` 之前执行；结果以事件上报；命令失败不阻断 |
@@ -39,8 +39,9 @@
 
 - 现状：仓库没有任何日志设施，全部可观测性依赖事件；但后台任务投递、关闭阶段、MCP 冷却命中都可能没有事件消费方在场。
 - 影响：这类失败只返回给「可能已经不存在的调用方」，排障只能靠复现。
-- 做法：新增可选 `agents.WithLogger(*slog.Logger)`（或独立的 `internal/logx` 包装），默认 discard；只在兜底与降级路径记录，不替换事件。
+- 做法：新增公开 `logx.Logger` 接口（`*slog.Logger` 天然满足）与 `logx.NewWriter(w, FormatFunc)` 自定义格式实现，默认 `logx.Nop()`；`session.WithLogger`、`mcp.WithLogger`、`rei.WithLogger` 注入；只在兜底与降级路径记录，不替换事件。
 - 验收：注入 logger 后，MCP 连接失败、持久化失败、后台任务投递失败各有一条日志；不注入时零输出，事件契约与现有测试不变。
+- 完成（2026-12-29）：新增 `logx.Logger`、`Record`/`Attr`/`Level`、`FormatFunc`、`NewWriter`、`DefaultFormat`、`Nop`/`OrNop`；`session.WithLogger`、`mcp.WithLogger`、`rei.WithLogger` 支持可选 `logx.Logger`，默认使用 `slog.DiscardHandler`。持久化失败记 Error；后台任务结果未投递/输入队列满丢弃、MCP 连接失败与冷却命中记 Warn；事件契约与默认静默行为不变。验证：`go test ./...`、`go test -race ./...`、`go vet ./...`、`gofmt -l .`。
 
 ### R-3 非流式降级
 

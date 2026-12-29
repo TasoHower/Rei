@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -314,6 +316,48 @@ func TestCooldownReusesLastError(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
 		t.Fatalf("冷却窗口内不应重新连接，耗时 %s", elapsed)
+	}
+}
+
+func TestMCPFailureAndCooldownAreLogged(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	eng := tools.NewEngine()
+	mgr := NewManager(Config{Servers: map[string]ServerConfig{
+		"dead": {Type: "http", URL: "http://127.0.0.1:1/mcp"},
+	}}, WithConnectTimeout(200*time.Millisecond), WithCooldown(time.Minute), WithLogger(logger))
+
+	if _, err := mgr.RegisterTools(context.Background(), eng); err == nil {
+		t.Fatal("不可达服务器应报错")
+	}
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "server=dead") || !strings.Contains(out, "连接") {
+		t.Fatalf("连接失败应写 Warn 日志：%q", out)
+	}
+
+	buf.Reset()
+	if _, err := mgr.RegisterTools(context.Background(), eng); err == nil {
+		t.Fatal("冷却期内第二次也应报错")
+	}
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "server=dead") || !strings.Contains(out, "冷却") {
+		t.Fatalf("冷却命中应写 Warn 日志：%q", out)
+	}
+}
+
+func TestDefaultMCPLoggerIsSilent(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	eng := tools.NewEngine()
+	mgr := NewManager(Config{Servers: map[string]ServerConfig{
+		"dead": {Type: "http", URL: "http://127.0.0.1:1/mcp"},
+	}}, WithConnectTimeout(100*time.Millisecond), WithCooldown(time.Minute))
+	_, _ = mgr.RegisterTools(context.Background(), eng)
+	_, _ = mgr.RegisterTools(context.Background(), eng)
+
+	if buf.Len() != 0 {
+		t.Fatalf("未注入 logger 时不应输出日志：%q", buf.String())
 	}
 }
 
