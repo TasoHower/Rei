@@ -40,6 +40,7 @@ func (u *Usage) Add(o Usage) {
 // agent_end 上的结束原因。
 const (
 	FinishStop          = "stop"
+	FinishTruncated     = "truncated"
 	FinishMaxIterations = "max_iterations"
 	FinishMaxCost       = "max_cost"
 	FinishAbort         = "abort"

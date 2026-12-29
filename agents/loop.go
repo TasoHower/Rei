@@ -363,13 +363,18 @@ loop:
 		}
 
 		if len(out.toolCalls) == 0 {
-			// 输出被 max_tokens 截断：续写而不是直接结束。
-			if out.finish == "length" && continuations < l.maxContinuations {
-				continuations++
-				msgs = append(msgs, core.NewUserTextMessage(
-					"Your previous answer was cut off by the token limit. Continue exactly where you stopped, without repeating what you already wrote."))
+			// 输出被 max_tokens 截断：优先续写，续写额度用尽则显式标记 truncated。
+			if out.finish == "length" {
+				if continuations < l.maxContinuations {
+					continuations++
+					msgs = append(msgs, core.NewUserTextMessage(
+						"Your previous answer was cut off by the token limit. Continue exactly where you stopped, without repeating what you already wrote."))
+					checkpoint()
+					continue
+				}
+				finish = core.FinishTruncated
 				checkpoint()
-				continue
+				break
 			}
 			finish = core.FinishStop
 			checkpoint()

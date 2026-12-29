@@ -65,6 +65,9 @@ func TestOutputTruncationContinues(t *testing.T) {
 	if res.FinalText != "后半段" {
 		t.Fatalf("最终正文 = %q", res.FinalText)
 	}
+	if res.FinishReason != core.FinishStop {
+		t.Fatalf("结束原因 = %q，期望 %q", res.FinishReason, core.FinishStop)
+	}
 	if !strings.Contains(prov.last.Messages[len(prov.last.Messages)-1].Text(), "cut off") {
 		t.Fatal("续写请求应带上明确的续写指令")
 	}
@@ -300,13 +303,53 @@ func TestZeroContinuationsDisablesRetry(t *testing.T) {
 		}},
 	}}
 	loop := newLoop(t, prov, WithMaxContinuations(0))
+	rec := &recordingHandler{}
 	res, err := loop.RunStream(context.Background(), RunRequest{
 		Messages: []core.Message{core.NewUserTextMessage("x")},
-	}, nil)
+	}, rec.handle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if atomic.LoadInt32(&prov.calls) != 1 || res.FinalText != "半截" {
 		t.Fatalf("calls=%d text=%q", prov.calls, res.FinalText)
+	}
+	if res.FinishReason != core.FinishTruncated {
+		t.Fatalf("结束原因 = %q，期望 %q", res.FinishReason, core.FinishTruncated)
+	}
+	ends := rec.find(events.AgentEndType)
+	if len(ends) != 1 || ends[0].(*events.AgentEnd).FinishReason != core.FinishTruncated {
+		t.Fatalf("agent_end 未带出 truncated：%+v", ends)
+	}
+}
+
+func TestDefaultContinuationExhaustionEndsTruncated(t *testing.T) {
+	lengthStep := func(text string) scriptStep {
+		return scriptStep{chunks: []provider.Chunk{
+			{Kind: provider.ChunkText, Text: text},
+			{Kind: provider.ChunkDone, FinishReason: "length", Usage: &core.Usage{Input: 1, Output: 1}},
+		}}
+	}
+	prov := &scriptedProvider{steps: []scriptStep{
+		lengthStep("第一段"),
+		lengthStep("第二段"),
+		lengthStep("第三段"),
+	}}
+	loop := newLoop(t, prov)
+	rec := &recordingHandler{}
+	res, err := loop.RunStream(context.Background(), RunRequest{
+		Messages: []core.Message{core.NewUserTextMessage("写长文")},
+	}, rec.handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := atomic.LoadInt32(&prov.calls); got != 3 {
+		t.Fatalf("调用次数 = %d，期望 3（首轮 + 默认 2 次续写）", got)
+	}
+	if res.FinishReason != core.FinishTruncated {
+		t.Fatalf("结束原因 = %q，期望 %q", res.FinishReason, core.FinishTruncated)
+	}
+	ends := rec.find(events.AgentEndType)
+	if len(ends) != 1 || ends[0].(*events.AgentEnd).FinishReason != core.FinishTruncated {
+		t.Fatalf("agent_end 未带出 truncated：%+v", ends)
 	}
 }
