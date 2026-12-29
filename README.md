@@ -3,7 +3,7 @@
 **Go 语言实现的 Agent Development Kit（ADK）** —— 把「模型调用 · 工具执行 · 上下文压缩 · 审批 · 崩溃恢复」做成一层可嵌入的运行时，让宿主只负责驱动会话、消费事件。
 
 ```
-module github.com/tasohower/rei   ·   Go 1.25   ·   零第三方依赖   ·   MIT
+module github.com/tasohower/rei   ·   Go 1.25   ·   零第三方依赖   ·   MITNC-1.0
 ```
 
 ---
@@ -512,4 +512,4 @@ go test -race ./...    # 竞态检测（推荐在 CI 里跑）
 
 ## 许可证
 
-MIT。
+MITNC-1.0（MIT + NO CLAUDE，见 [LICENSE](LICENSE)）。
