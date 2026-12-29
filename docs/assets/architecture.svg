@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1100" viewBox="0 0 1200 1100" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Rei Architecture</title>
+  <desc id="arch-desc">Host applications drive Session and AgentLoop. AgentLoop uses tools, compression, and providers; optional modules plug in through contracts; events, core, and logx form the foundation.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1L8 5 1 9" fill="none" stroke="#86A99C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 30px; font-weight: 700; fill: #F3F8F5; }
+      .subtitle { font-size: 16px; fill: #9DB9AD; }
+      .section { font-size: 12px; font-weight: 600; letter-spacing: 1.5px; fill: #5EEAD4; }
+      .pkg { font-size: 20px; font-weight: 600; fill: #F3F8F5; }
+      .pkg-amber { font-size: 20px; font-weight: 600; fill: #F6D8AE; }
+      .pkg-sm { font-size: 16px; font-weight: 600; fill: #F3F8F5; }
+      .desc { font-size: 14px; fill: #BFD5CA; }
+      .muted { font-size: 13px; fill: #8FA99D; }
+      .chip { font-size: 13px; fill: #CDE5DB; }
+      .badge { font-size: 13px; fill: #BCE8DA; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="1100" rx="16" fill="#12201B"/>
+  <rect x=".75" y=".75" width="1198.5" height="1098.5" rx="15.25" fill="none" stroke="#2A453B" stroke-width="1.5"/>
+
+  <text x="40" y="54" class="sans title">Rei Architecture</text>
+  <text x="40" y="84" class="sans subtitle">Embedded runtime · typed boundaries · one-way dependencies</text>
+
+  <!-- Host -->
+  <rect x="40" y="112" width="1120" height="78" rx="10" fill="#1A2922" stroke="#3A5046"/>
+  <rect x="40" y="112" width="6" height="78" rx="3" fill="#F6B26B"/>
+  <text x="68" y="145" class="sans pkg-amber">宿主 Host</text>
+  <text x="68" y="170" class="sans desc">CLI · Web Service · Bot · IDE · 进程内 Go API</text>
+
+  <!-- Host <-> Session arrows -->
+  <line x1="320" y1="190" x2="320" y2="226" stroke="#86A99C" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="332" y="215" class="sans muted">Ask / Run / Abort</text>
+  <line x1="880" y1="230" x2="880" y2="194" stroke="#86A99C" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="868" y="215" class="sans muted" text-anchor="end">events.Event</text>
+
+  <!-- Session -->
+  <rect x="140" y="230" width="920" height="122" rx="10" fill="#17332C" stroke="#2F6F60"/>
+  <text x="164" y="263" class="mono pkg">session.Session</text>
+  <rect x="850" y="244" width="186" height="28" rx="14" fill="#12241E" stroke="#356D5F"/>
+  <text x="943" y="263" class="sans badge" text-anchor="middle">跨 Run 存活 · 单会话串行</text>
+  <text x="164" y="287" class="sans desc">长时容器：输入队列 · 历史 · 用量 · 审批 · 持久化</text>
+
+  <g class="mono chip" text-anchor="middle">
+    <rect x="164" y="302" width="160" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="244" y="322">inbox</text>
+    <rect x="340" y="302" width="160" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="420" y="322">history</text>
+    <rect x="516" y="302" width="160" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="596" y="322">usage</text>
+    <rect x="692" y="302" width="160" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="772" y="322">approvals</text>
+    <rect x="868" y="302" width="160" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="948" y="322">checkpoint</text>
+  </g>
+
+  <!-- Session <-> AgentLoop arrows -->
+  <line x1="320" y1="352" x2="320" y2="388" stroke="#86A99C" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="332" y="376" class="sans muted">RunRequest / Steering</text>
+  <line x1="880" y1="392" x2="880" y2="356" stroke="#86A99C" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="868" y="376" class="sans muted" text-anchor="end">Checkpoint</text>
+
+  <!-- AgentLoop -->
+  <rect x="140" y="392" width="920" height="122" rx="10" fill="#1A3A30" stroke="#58C6AD"/>
+  <text x="164" y="425" class="mono pkg">agents.AgentLoop</text>
+  <rect x="836" y="406" width="200" height="28" rx="14" fill="#12271F" stroke="#3B8372"/>
+  <text x="936" y="425" class="sans badge" text-anchor="middle">配置不可变 · 可复用 / 可并发</text>
+  <text x="164" y="449" class="sans desc">运行引擎：ReAct · 重试 · 压缩 · 预算护栏 · 审批 / 只读</text>
+
+  <g class="mono chip" text-anchor="middle">
+    <rect x="164" y="464" width="150" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="239" y="484">ReAct</text>
+    <rect x="328" y="464" width="150" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="403" y="484">retry</text>
+    <rect x="492" y="464" width="150" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="567" y="484">compress</text>
+    <rect x="656" y="464" width="150" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="731" y="484">guards</text>
+    <rect x="820" y="464" width="150" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="895" y="484">budget</text>
+  </g>
+
+  <!-- AgentLoop -> adapters -->
+  <line x1="285" y1="514" x2="285" y2="550" stroke="#86A99C" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="297" y="536" class="sans muted">ToolCall</text>
+  <line x1="600" y1="514" x2="600" y2="550" stroke="#86A99C" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="612" y="536" class="sans muted">Compress</text>
+  <line x1="915" y1="514" x2="915" y2="550" stroke="#86A99C" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="927" y="536" class="sans muted">Stream</text>
+
+  <!-- Core adapters -->
+  <g>
+    <rect x="140" y="554" width="290" height="110" rx="10" fill="#17251F" stroke="#2E463C"/>
+    <text x="162" y="586" class="mono pkg-sm">tools.Engine</text>
+    <text x="162" y="611" class="sans desc">只读并行 / 写串行</text>
+    <text x="162" y="633" class="sans desc">超时 · panic 兜底</text>
+    <text x="162" y="653" class="sans desc">输出与图片闸门</text>
+
+    <rect x="455" y="554" width="290" height="110" rx="10" fill="#17251F" stroke="#2E463C"/>
+    <text x="477" y="586" class="mono pkg-sm">compress</text>
+    <text x="477" y="611" class="sans desc">触发判断 · 近窗保留</text>
+    <text x="477" y="633" class="sans desc">LLM 结构化摘要</text>
+    <text x="477" y="653" class="sans desc">失败保留原上下文</text>
+
+    <rect x="770" y="554" width="290" height="110" rx="10" fill="#17251F" stroke="#2E463C"/>
+    <text x="792" y="586" class="mono pkg-sm">provider</text>
+    <text x="792" y="611" class="sans desc">OpenAI Chat Completions</text>
+    <text x="792" y="633" class="sans desc">Anthropic Messages</text>
+    <text x="792" y="653" class="sans desc">OpenAI Responses</text>
+  </g>
+
+  <line x1="40" y1="696" x2="1160" y2="696" stroke="#2B4339" stroke-width="1" stroke-dasharray="4 5"/>
+  <text x="40" y="712" class="sans section">EXTENSIONS · 可选模块</text>
+  <text x="274" y="712" class="sans muted">通过事件 / Tool / Provider / Store 契约接入</text>
+
+  <!-- Extensions row 1 -->
+  <g>
+    <rect x="40" y="728" width="265" height="92" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="60" y="758" class="mono pkg-sm">subagent</text>
+    <text x="60" y="783" class="sans desc">explore 同步只读子运行</text>
+    <text x="60" y="803" class="sans desc">后台任务 + journal 事件树</text>
+
+    <rect x="325" y="728" width="265" height="92" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="345" y="758" class="mono pkg-sm">mcp</text>
+    <text x="345" y="783" class="sans desc">stdio · HTTP · SSE 传输</text>
+    <text x="345" y="803" class="sans desc">惰性连接 · 失败冷却</text>
+
+    <rect x="610" y="728" width="265" height="92" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="630" y="758" class="mono pkg-sm">plan</text>
+    <text x="630" y="783" class="sans desc">plan_submit / plan_update</text>
+    <text x="630" y="803" class="sans desc">Plan 状态机 + 提示片段</text>
+
+    <rect x="895" y="728" width="265" height="92" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="915" y="758" class="mono pkg-sm">todo</text>
+    <text x="915" y="783" class="sans desc">会话待办 · 随检查点落盘</text>
+    <text x="915" y="803" class="sans desc">跨重启存活 · 不参与压缩</text>
+  </g>
+
+  <!-- Extensions row 2 -->
+  <g>
+    <rect x="40" y="834" width="360" height="92" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="60" y="864" class="mono pkg-sm">skills</text>
+    <text x="60" y="889" class="sans desc">SKILL.md 渐进披露 + load_skill</text>
+    <text x="60" y="909" class="sans desc">项目指令：AGENTS.md / CLAUDE.md</text>
+
+    <rect x="420" y="834" width="360" height="92" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="440" y="864" class="mono pkg-sm">metrics</text>
+    <text x="440" y="889" class="sans desc">跨会话调用账本（JSONL）</text>
+    <text x="440" y="909" class="sans desc">µUSD 成本聚合</text>
+
+    <rect x="800" y="834" width="360" height="92" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="820" y="864" class="mono pkg-sm">trace</text>
+    <text x="820" y="889" class="sans desc">事件 → span 树（含 wait）</text>
+    <text x="820" y="909" class="sans desc">只取元数据 · 按 id 回查详情</text>
+  </g>
+
+  <line x1="40" y1="952" x2="1160" y2="952" stroke="#2B4339" stroke-width="1" stroke-dasharray="4 5"/>
+  <text x="40" y="968" class="sans section">FOUNDATION · 单向依赖</text>
+
+  <!-- Foundation -->
+  <g>
+    <rect x="40" y="980" width="360" height="70" rx="8" fill="#17251F" stroke="#2E463C"/>
+    <text x="60" y="1008" class="mono pkg-sm">events</text>
+    <text x="60" y="1033" class="sans desc">28 种类型化事件 · 唯一对外契约</text>
+
+    <rect x="420" y="980" width="360" height="70" rx="8" fill="#17251F" stroke="#2E463C"/>
+    <text x="440" y="1008" class="mono pkg-sm">core</text>
+    <text x="440" y="1033" class="sans desc">消息 · 工具调用 · 用量 · 成本（零依赖）</text>
+
+    <rect x="800" y="980" width="360" height="70" rx="8" fill="#17251F" stroke="#2E463C"/>
+    <text x="820" y="1008" class="mono pkg-sm">logx</text>
+    <text x="820" y="1033" class="sans desc">Logger 接口 · 默认静默 · 自定义格式</text>
+  </g>
+
+  <text x="40" y="1078" class="sans muted">依赖方向：core → events / provider / tools → compress / agents / subagent / mcp / trace / plan → session → 宿主；logx 为零依赖叶子包。</text>
+</svg>

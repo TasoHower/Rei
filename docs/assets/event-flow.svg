@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" viewBox="0 0 1200 670" role="img" aria-labelledby="events-title events-desc">
+  <title id="events-title">Rei event model</title>
+  <desc id="events-desc">A run starts with agent_start, repeats ReAct iterations with optional compression, streaming LLM chunks and tool calls, and ends with agent_end. Subagent, background task, plan and failure events share the same event stream and envelope.</desc>
+  <defs>
+    <marker id="event-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1L8 5 1 9" fill="none" stroke="#86A99C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 30px; font-weight: 700; fill: #F3F8F5; }
+      .subtitle { font-size: 16px; fill: #9DB9AD; }
+      .section { font-size: 12px; font-weight: 600; letter-spacing: 1.5px; fill: #5EEAD4; }
+      .pkg { font-size: 16px; font-weight: 600; fill: #F3F8F5; }
+      .pkg-coral { font-size: 16px; font-weight: 600; fill: #F3B5AE; }
+      .desc { font-size: 14px; fill: #BFD5CA; }
+      .desc-sm { font-size: 13px; fill: #CDE5DB; }
+      .muted { font-size: 13px; fill: #8FA99D; }
+      .event { font-size: 14px; fill: #CDE5DB; }
+      .event-amber { font-size: 14px; fill: #F6D8AE; }
+      .event-coral { font-size: 14px; fill: #F3B5AE; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="670" rx="16" fill="#12201B"/>
+  <rect x=".75" y=".75" width="1198.5" height="668.5" rx="15.25" fill="none" stroke="#2A453B" stroke-width="1.5"/>
+
+  <text x="40" y="54" class="sans title">Event model</text>
+  <text x="40" y="84" class="sans subtitle">一次 Run 的真实顺序 · 子运行 / 任务 / Plan 挂接在同一事件树</text>
+  <rect x="898" y="43" width="262" height="30" rx="15" fill="#17332C" stroke="#3B8372"/>
+  <text x="1029" y="63" class="mono" fill="#BCE8DA" font-size="13" text-anchor="middle">28 typed events · closed contract</text>
+
+  <!-- Run lane -->
+  <text x="40" y="119" class="sans section">RUN</text>
+
+  <rect x="40" y="132" width="150" height="46" rx="10" fill="#17332C" stroke="#58C6AD"/>
+  <text x="115" y="160" class="mono event" text-anchor="middle">agent_start</text>
+
+  <line x1="190" y1="155" x2="226" y2="155" stroke="#86A99C" stroke-width="1.5" marker-end="url(#event-arrow)"/>
+
+  <!-- ReAct iteration panel -->
+  <rect x="230" y="112" width="770" height="190" rx="12" fill="#16251F" stroke="#2E463C"/>
+  <text x="252" y="138" class="mono muted">ReAct iteration (1..N)</text>
+  <text x="978" y="138" class="sans muted" text-anchor="end">repeat until no tool calls</text>
+
+  <!-- Row A: optional compression -->
+  <rect x="252" y="154" width="252" height="34" rx="8" fill="#2A2419" stroke="#806033"/>
+  <text x="378" y="176" class="mono event-amber" text-anchor="middle">compress_start → compress_end</text>
+  <text x="518" y="176" class="sans muted">optional · before model call</text>
+
+  <!-- Row B: LLM stream -->
+  <rect x="252" y="200" width="112" height="34" rx="8" fill="#17332C" stroke="#2F6F60"/>
+  <text x="308" y="222" class="mono event" text-anchor="middle">llm_start</text>
+  <line x1="364" y1="217" x2="390" y2="217" stroke="#86A99C" stroke-width="1.5" marker-end="url(#event-arrow)"/>
+  <rect x="394" y="200" width="270" height="34" rx="8" fill="#17332C" stroke="#2F6F60"/>
+  <text x="529" y="222" class="mono event" text-anchor="middle">content_chunk / reasoning_chunk</text>
+  <line x1="664" y1="217" x2="690" y2="217" stroke="#86A99C" stroke-width="1.5" marker-end="url(#event-arrow)"/>
+  <rect x="694" y="200" width="98" height="34" rx="8" fill="#17332C" stroke="#2F6F60"/>
+  <text x="743" y="222" class="mono event" text-anchor="middle">llm_end</text>
+  <text x="808" y="222" class="sans muted">stream frames</text>
+
+  <!-- Row C: tools -->
+  <rect x="252" y="246" width="150" height="34" rx="8" fill="#17251F" stroke="#3B574A"/>
+  <text x="327" y="268" class="mono event" text-anchor="middle">tool_run_start</text>
+  <line x1="402" y1="263" x2="428" y2="263" stroke="#86A99C" stroke-width="1.5" marker-end="url(#event-arrow)"/>
+  <rect x="432" y="246" width="184" height="34" rx="8" fill="#2A2419" stroke="#806033"/>
+  <text x="524" y="268" class="mono event-amber" text-anchor="middle">tool_approval_*</text>
+  <line x1="616" y1="263" x2="642" y2="263" stroke="#86A99C" stroke-width="1.5" marker-end="url(#event-arrow)"/>
+  <rect x="646" y="246" width="140" height="34" rx="8" fill="#17251F" stroke="#3B574A"/>
+  <text x="716" y="268" class="mono event" text-anchor="middle">tool_run_end</text>
+  <rect x="812" y="246" width="164" height="34" rx="17" fill="#12271F" stroke="#356D5F"/>
+  <text x="894" y="268" class="mono" fill="#BCE8DA" font-size="13" text-anchor="middle">next iteration</text>
+
+  <line x1="1000" y1="155" x2="1026" y2="155" stroke="#86A99C" stroke-width="1.5" marker-end="url(#event-arrow)"/>
+  <rect x="1030" y="132" width="130" height="46" rx="10" fill="#17332C" stroke="#58C6AD"/>
+  <text x="1095" y="160" class="mono event" text-anchor="middle">agent_end</text>
+
+  <!-- Extensions -->
+  <text x="40" y="340" class="sans section">EXTENSIONS</text>
+  <text x="146" y="340" class="sans muted">子运行、后台任务与 Plan 复用同一事件树</text>
+
+  <!-- subagent -->
+  <rect x="40" y="352" width="540" height="112" rx="10" fill="#16241E" stroke="#2E463C"/>
+  <text x="60" y="382" class="mono pkg">subagent · explore</text>
+  <text x="60" y="410" class="mono desc">agent_start(parent_run_id, depth=1)  →  …  →  agent_end</text>
+  <text x="60" y="438" class="sans muted">嵌套子运行复用父运行的 EventHandler，保留 parent_run_id 链</text>
+
+  <!-- background task -->
+  <rect x="600" y="352" width="560" height="112" rx="10" fill="#16241E" stroke="#2E463C"/>
+  <text x="620" y="382" class="mono pkg">background task</text>
+  <text x="620" y="410" class="mono desc-sm">task_started → task_message* → task_end → task_result_delivered</text>
+  <text x="620" y="438" class="sans muted">journal 落盘 · 终态定向回填主会话</text>
+
+  <!-- plan -->
+  <rect x="40" y="480" width="540" height="126" rx="10" fill="#16241E" stroke="#2E463C"/>
+  <text x="60" y="510" class="mono pkg">plan</text>
+  <text x="60" y="538" class="mono desc">plan_generated / plan_updated</text>
+  <text x="60" y="562" class="mono desc">→ plan_step_started → plan_step_completed</text>
+  <text x="60" y="588" class="sans muted">Plan 状态变化以事件对外投影，不要求宿主解析工具参数</text>
+
+  <!-- errors / contract -->
+  <rect x="600" y="480" width="560" height="126" rx="10" fill="#2A1D1B" stroke="#7F4540"/>
+  <text x="620" y="510" class="mono pkg-coral">errors · contract</text>
+  <text x="620" y="538" class="mono event-coral">llm_error · session_run_error · session_persist_error</text>
+  <text x="620" y="562" class="sans muted">budget / max_iterations → agent_end finish_reason</text>
+  <text x="620" y="588" class="sans muted">28 种事件封闭集合；新增 / 删除属于 API 变更</text>
+
+  <text x="40" y="644" class="sans muted">所有事件共享信封：run_id · parent_run_id · depth · index · time　｜　失败事件与普通事件同流</text>
+</svg>

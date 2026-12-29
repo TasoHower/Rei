@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="banner-title banner-desc">
+  <title id="banner-title">Rei — Embedded agent runtime for Go</title>
+  <desc id="banner-desc">Rei is a zero-dependency Go agent development kit with a ReAct loop, typed events, crash recovery, and structured logging.</desc>
+  <defs>
+    <clipPath id="banner-clip">
+      <rect width="1200" height="300" rx="16"/>
+    </clipPath>
+    <pattern id="banner-grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M36 0H0V36" fill="none" stroke="#9DBBAF" stroke-opacity=".07" stroke-width="1"/>
+    </pattern>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    </style>
+  </defs>
+
+  <g clip-path="url(#banner-clip)">
+    <rect width="1200" height="300" fill="#12201B"/>
+    <rect width="1200" height="300" fill="url(#banner-grid)"/>
+    <rect x=".75" y=".75" width="1198.5" height="298.5" rx="15.25" fill="none" stroke="#2A453B" stroke-width="1.5"/>
+
+    <!-- left: wordmark + metadata -->
+    <text x="64" y="72" class="sans" fill="#5EEAD4" font-size="13" font-weight="600" letter-spacing="2.2">EMBEDDED AGENT RUNTIME FOR GO</text>
+    <text x="60" y="158" class="sans" fill="#F3F8F5" font-size="96" font-weight="700">Rei</text>
+    <text x="64" y="196" class="sans" fill="#C7DAD2" font-size="18">ReAct loop · typed events · crash recovery · zero dependencies</text>
+    <text x="64" y="228" class="mono" fill="#8FA99D" font-size="15">github.com/tasohower/rei</text>
+
+    <g class="mono" font-size="13" fill="#B9D1C6">
+      <rect x="64" y="244" width="84" height="28" rx="14" fill="#17332C" stroke="#2A4B40"/>
+      <text x="106" y="262" text-anchor="middle">Go 1.25</text>
+      <rect x="156" y="244" width="98" height="28" rx="14" fill="#17332C" stroke="#2A4B40"/>
+      <text x="205" y="262" text-anchor="middle">zero deps</text>
+      <rect x="262" y="244" width="108" height="28" rx="14" fill="#17332C" stroke="#2A4B40"/>
+      <text x="316" y="262" text-anchor="middle">MITNC-1.0</text>
+    </g>
+
+    <!-- right: ReAct loop motif -->
+    <g transform="translate(0 2)">
+      <circle cx="936" cy="146" r="86" fill="#101C18" stroke="#2C493E" stroke-width="1.5"/>
+      <path d="M936 60A86 86 0 0 1 1018 120" fill="none" stroke="#5EEAD4" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M852 174A86 86 0 0 1 806 146" fill="none" stroke="#F6B26B" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M936 232A86 86 0 0 1 854 174" fill="none" stroke="#5EEAD4" stroke-opacity=".55" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M1022 130A86 86 0 0 1 1018 172" fill="none" stroke="#F6B26B" stroke-opacity=".55" stroke-width="1.5" stroke-linecap="round"/>
+
+      <rect x="890" y="44" width="92" height="30" rx="15" fill="#17332C" stroke="#2F6F60"/>
+      <text x="936" y="64" class="mono" fill="#D8EFE7" font-size="12" text-anchor="middle">LLM</text>
+
+      <rect x="972" y="131" width="100" height="30" rx="15" fill="#17332C" stroke="#2F6F60"/>
+      <text x="1022" y="151" class="mono" fill="#D8EFE7" font-size="12" text-anchor="middle">TOOLS</text>
+
+      <rect x="884" y="218" width="104" height="30" rx="15" fill="#17332C" stroke="#2F6F60"/>
+      <text x="936" y="238" class="mono" fill="#D8EFE7" font-size="12" text-anchor="middle">EVENTS</text>
+
+      <rect x="792" y="131" width="100" height="30" rx="15" fill="#2A2419" stroke="#806033"/>
+      <text x="842" y="151" class="mono" fill="#F6D8AE" font-size="12" text-anchor="middle">STATE</text>
+
+      <text x="936" y="142" class="sans" fill="#F3F8F5" font-size="20" font-weight="700" text-anchor="middle">ReAct</text>
+      <text x="936" y="162" class="sans" fill="#8FA99D" font-size="13" text-anchor="middle">loop</text>
+    </g>
+  </g>
+</svg>

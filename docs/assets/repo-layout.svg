@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660" role="img" aria-labelledby="layout-title layout-desc">
+  <title id="layout-title">Rei repository map</title>
+  <desc id="layout-desc">Top-level directories grouped into entry and docs, contracts, runtime, and extensions, with a one-way dependency summary.</desc>
+  <defs>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 30px; font-weight: 700; fill: #F3F8F5; }
+      .subtitle { font-size: 16px; fill: #9DB9AD; }
+      .section { font-size: 12px; font-weight: 600; letter-spacing: 1.5px; fill: #5EEAD4; }
+      .pkg { font-size: 15px; font-weight: 600; fill: #F3F8F5; }
+      .desc { font-size: 13px; fill: #BFD5CA; }
+      .muted { font-size: 13px; fill: #8FA99D; }
+      .note { font-size: 15px; fill: #CDE5DB; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="660" rx="16" fill="#12201B"/>
+  <rect x=".75" y=".75" width="1198.5" height="658.5" rx="15.25" fill="none" stroke="#2A453B" stroke-width="1.5"/>
+
+  <text x="40" y="54" class="sans title">Repository map</text>
+  <text x="40" y="84" class="sans subtitle">按职责分组的顶层包 · 目录与边界</text>
+
+  <!-- Column headers -->
+  <text x="40" y="128" class="sans section">ENTRY &amp; DOCS</text>
+  <text x="328" y="128" class="sans section">CONTRACTS</text>
+  <text x="616" y="128" class="sans section">RUNTIME</text>
+  <text x="904" y="128" class="sans section">EXTENSIONS</text>
+
+  <!-- Column 1: entry & docs -->
+  <g>
+    <rect x="40" y="146" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="56" y="166" class="mono pkg">rei.go</text>
+    <text x="56" y="183" class="sans desc">门面包：New / Ask / Run</text>
+
+    <rect x="40" y="202" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="56" y="222" class="mono pkg">options.go</text>
+    <text x="56" y="239" class="sans desc">装配选项与默认值</text>
+
+    <rect x="40" y="258" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="56" y="278" class="mono pkg">examples/quickstart/</text>
+    <text x="56" y="295" class="sans desc">20 行集成示例</text>
+
+    <rect x="40" y="314" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="56" y="334" class="mono pkg">docs/ · LICENSE</text>
+    <text x="56" y="351" class="sans desc">索引 · 待办 · 设计 · 资产</text>
+  </g>
+
+  <!-- Column 2: contracts -->
+  <g>
+    <rect x="328" y="146" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="344" y="166" class="mono pkg">core/</text>
+    <text x="344" y="183" class="sans desc">消息 · 工具调用 · 用量 · 成本</text>
+
+    <rect x="328" y="202" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="344" y="222" class="mono pkg">events/</text>
+    <text x="344" y="239" class="sans desc">28 种类型化事件 · 信封</text>
+
+    <rect x="328" y="258" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="344" y="278" class="mono pkg">logx/</text>
+    <text x="344" y="295" class="sans desc">Logger · FormatFunc · 默认静默</text>
+
+    <rect x="328" y="314" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="344" y="334" class="mono pkg">go.mod</text>
+    <text x="344" y="351" class="sans desc">module · Go 1.25 · 零第三方依赖</text>
+  </g>
+
+  <!-- Wide guiding principles box under columns 1-2 -->
+  <rect x="40" y="378" width="544" height="150" rx="10" fill="#17332C" stroke="#2F6F60"/>
+  <text x="64" y="410" class="mono" fill="#BCE8DA" font-size="15" font-weight="600">design principles</text>
+  <g class="sans desc">
+    <text x="64" y="440">· 库，不是服务：无账号、无服务端、无遥测</text>
+    <text x="64" y="464">· 零第三方依赖：仅使用 Go 标准库</text>
+    <text x="64" y="488">· 宿主负责入口、UI、多租户与调度</text>
+    <text x="64" y="512">· 对外可观测面收敛为 events + logx</text>
+  </g>
+
+  <!-- Column 3: runtime -->
+  <g>
+    <rect x="616" y="146" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="632" y="166" class="mono pkg">session/</text>
+    <text x="632" y="183" class="sans desc">会话 · 审批 FIFO · 持久化</text>
+
+    <rect x="616" y="202" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="632" y="222" class="mono pkg">agents/</text>
+    <text x="632" y="239" class="sans desc">ReAct · 重试 · 压缩 · 护栏</text>
+
+    <rect x="616" y="258" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="632" y="278" class="mono pkg">tools/ · builtin/</text>
+    <text x="632" y="295" class="sans desc">执行引擎 · 工区工具</text>
+
+    <rect x="616" y="314" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="632" y="334" class="mono pkg">compress/</text>
+    <text x="632" y="351" class="sans desc">触发 · 近窗 · LLM 摘要</text>
+
+    <rect x="616" y="370" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="632" y="390" class="mono pkg">provider/</text>
+    <text x="632" y="407" class="sans desc">错误语义 · 预设与价表</text>
+
+    <rect x="616" y="426" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="632" y="446" class="mono pkg">provider/anthropic/</text>
+    <text x="632" y="463" class="sans desc">Anthropic Messages</text>
+
+    <rect x="616" y="482" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="632" y="502" class="mono pkg">provider/responses/</text>
+    <text x="632" y="519" class="sans desc">OpenAI Responses</text>
+  </g>
+
+  <!-- Column 4: extensions -->
+  <g>
+    <rect x="904" y="146" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="920" y="166" class="mono pkg">subagent/</text>
+    <text x="920" y="183" class="sans desc">同步只读 · 后台任务</text>
+
+    <rect x="904" y="202" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="920" y="222" class="mono pkg">mcp/</text>
+    <text x="920" y="239" class="sans desc">stdio · HTTP · SSE</text>
+
+    <rect x="904" y="258" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="920" y="278" class="mono pkg">plan/</text>
+    <text x="920" y="295" class="sans desc">Plan 状态机 · 工具</text>
+
+    <rect x="904" y="314" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="920" y="334" class="mono pkg">todo/</text>
+    <text x="920" y="351" class="sans desc">会话待办 · 随快照落盘</text>
+
+    <rect x="904" y="370" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="920" y="390" class="mono pkg">skills/</text>
+    <text x="920" y="407" class="sans desc">SKILL.md · load_skill</text>
+
+    <rect x="904" y="426" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="920" y="446" class="mono pkg">metrics/</text>
+    <text x="920" y="463" class="sans desc">JSONL 账本 · 成本聚合</text>
+
+    <rect x="904" y="482" width="256" height="46" rx="8" fill="#16241E" stroke="#2E463C"/>
+    <text x="920" y="502" class="mono pkg">trace/</text>
+    <text x="920" y="519" class="sans desc">事件 → span 树</text>
+  </g>
+
+  <!-- Dependency summary -->
+  <rect x="40" y="552" width="1120" height="64" rx="10" fill="#17332C" stroke="#2F6F60"/>
+  <text x="64" y="589" class="sans note">依赖方向严格单向：core → events / provider / tools → compress / agents / subagent / mcp / trace / plan → session → 宿主；logx 为零依赖叶子包。</text>
+</svg>

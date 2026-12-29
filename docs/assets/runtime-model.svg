@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="runtime-title runtime-desc">
+  <title id="runtime-title">Rei runtime model</title>
+  <desc id="runtime-desc">Session is a long-lived container, AgentLoop is immutable reusable configuration, and each Run request/result pair is ephemeral.</desc>
+  <defs>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 30px; font-weight: 700; fill: #F3F8F5; }
+      .subtitle { font-size: 16px; fill: #9DB9AD; }
+      .pkg { font-size: 22px; font-weight: 600; fill: #F3F8F5; }
+      .pkg-sm { font-size: 20px; font-weight: 600; fill: #F3F8F5; }
+      .desc { font-size: 15px; fill: #BFD5CA; }
+      .chip { font-size: 14px; fill: #CDE5DB; }
+      .badge { font-size: 13px; fill: #BCE8DA; }
+      .badge-amber { font-size: 13px; fill: #F6D8AE; }
+      .note { font-size: 15px; fill: #9DB9AD; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="620" rx="16" fill="#12201B"/>
+  <rect x=".75" y=".75" width="1198.5" height="618.5" rx="15.25" fill="none" stroke="#2A453B" stroke-width="1.5"/>
+
+  <text x="40" y="54" class="sans title">Runtime model</text>
+  <text x="40" y="84" class="sans subtitle">长时状态 · 不可变配置 · 单次运行</text>
+
+  <!-- Session: outer long-lived container -->
+  <rect x="40" y="112" width="1120" height="430" rx="12" fill="#17332C" stroke="#2F6F60"/>
+  <text x="68" y="151" class="mono pkg">session.Session</text>
+  <rect x="896" y="126" width="236" height="30" rx="15" fill="#2A2419" stroke="#806033"/>
+  <text x="1014" y="146" class="sans badge-amber" text-anchor="middle">跨 Run 存活 · 跨轮状态</text>
+  <text x="68" y="177" class="sans desc">长时容器：输入队列、历史、用量、审批、持久化与任务回填</text>
+
+  <g class="mono chip" text-anchor="middle">
+    <rect x="68" y="196" width="190" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="163" y="216">inbox</text>
+    <rect x="276" y="196" width="190" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="371" y="216">history</text>
+    <rect x="484" y="196" width="190" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="579" y="216">usage</text>
+    <rect x="692" y="196" width="190" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="787" y="216">approvals</text>
+    <rect x="900" y="196" width="190" height="30" rx="15" fill="#12241E" stroke="#2B5449"/>
+    <text x="995" y="216">checkpoint</text>
+  </g>
+
+  <!-- AgentLoop: nested reusable engine -->
+  <rect x="96" y="252" width="1008" height="205" rx="10" fill="#1A3A30" stroke="#58C6AD"/>
+  <text x="124" y="289" class="mono pkg-sm">agents.AgentLoop</text>
+  <rect x="786" y="264" width="288" height="30" rx="15" fill="#12271F" stroke="#3B8372"/>
+  <text x="930" y="284" class="sans badge" text-anchor="middle">配置不可变 · 可复用 / 可并发</text>
+  <text x="124" y="313" class="sans desc">运行引擎：ReAct 循环、重试、压缩、预算与护栏</text>
+
+  <g class="mono chip" text-anchor="middle">
+    <rect x="124" y="330" width="165" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="206.5" y="350">provider</text>
+    <rect x="304" y="330" width="165" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="386.5" y="350">tools</text>
+    <rect x="484" y="330" width="165" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="566.5" y="350">compress</text>
+    <rect x="664" y="330" width="165" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="746.5" y="350">events</text>
+    <rect x="844" y="330" width="165" height="30" rx="15" fill="#12271F" stroke="#356D5F"/>
+    <text x="926.5" y="350">guards</text>
+  </g>
+
+  <!-- Run: ephemeral call strip -->
+  <rect x="156" y="386" width="888" height="52" rx="8" fill="#2A2419" stroke="#806033"/>
+  <text x="180" y="419" class="mono" fill="#F6D8AE" font-size="18">RunRequest  →  RunStream  →  RunResult</text>
+  <rect x="808" y="398" width="214" height="28" rx="14" fill="#1D1B14" stroke="#6D522C"/>
+  <text x="915" y="417" class="sans badge-amber" text-anchor="middle">单次运行 · 用完即弃</text>
+
+  <text x="40" y="582" class="sans note">AgentLoop 本身无会话状态；每次 Run 产出 events.Event，并通过 Checkpoint 回写 Session。</text>
+</svg>
